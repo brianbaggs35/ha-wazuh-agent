@@ -11,6 +11,15 @@ as a normal app update.
 Before updating the app, check that your Wazuh manager is not older than the agent
 it will receive (see "Updating" in the documentation).
 
+## [1.0.10] - unreleased
+
+Wazuh agent **4.14.11**.
+
+### Changed
+
+- Updated the Wazuh agent from 4.14.10 to 4.14.11. Make sure your Wazuh manager
+  is not older than the agent before updating the app (see "Updating" in the documentation).
+
 ## [1.0.9] = 2026-11-22
 
 Wazuh agent **4.14.10**.
