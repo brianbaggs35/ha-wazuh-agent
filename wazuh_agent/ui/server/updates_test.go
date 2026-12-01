@@ -22,6 +22,9 @@ Package: wazuh-agent
 Version: 4.14.10-1
 
 Package: wazuh-agent
+Version: 4.14.11-1
+
+Package: wazuh-agent
 Version: 4.9.2-1
 
 Package: wazuh-agent
@@ -81,8 +84,8 @@ func goodApp(w http.ResponseWriter, r *http.Request) {
 
 func TestInfoReportsAnAgentAndAnAppUpdate(t *testing.T) {
 	checker, _, _ := upstream(t, goodPackages(t), goodApp)
-	info := checker.Info(context.Background(), "4.14.9", false)
-	if !info.Enabled || info.Agent.Latest != "4.14.10" || !info.Agent.Available || info.Agent.Installed != "4.14.9" {
+	info := checker.Info(context.Background(), "4.14.10", false)
+	if !info.Enabled || info.Agent.Latest != "4.14.11" || !info.Agent.Available || info.Agent.Installed != "4.14.10" {
 		t.Errorf("agent: %+v", info.Agent)
 	}
 	if !info.App.Available || info.App.Version != "1.0.0" || info.App.Latest != "1.1.0" {
@@ -95,8 +98,8 @@ func TestInfoReportsAnAgentAndAnAppUpdate(t *testing.T) {
 
 func TestInfoWhenCurrent(t *testing.T) {
 	checker, _, _ := upstream(t, goodPackages(t), goodApp)
-	if info := checker.Info(context.Background(), "4.14.10", false); info.Agent.Available {
-		t.Errorf("4.14.10 is the newest: %+v", info.Agent)
+	if info := checker.Info(context.Background(), "4.14.11", false); info.Agent.Available {
+		t.Errorf("4.14.11 is the newest: %+v", info.Agent)
 	}
 }
 
@@ -229,7 +232,7 @@ func TestAppUpdateFailures(t *testing.T) {
 
 func TestNewestAgentComparesNumbersNotText(t *testing.T) {
 	got, err := NewestAgent(packagesIndex)
-	if err != nil || got != "4.14.10" {
+	if err != nil || got != "4.14.11" {
 		t.Errorf("got %q, %v", got, err)
 	}
 	if _, err := NewestAgent(""); err == nil {

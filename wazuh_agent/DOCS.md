@@ -18,7 +18,7 @@ inventory and file integrity events appear in the Wazuh dashboard under **Agents
 > into the test machine's kernel. Home Assistant itself (the Supervisor, its handling of Protection
 > mode, how it installs the profile, ingress) is not part of the automated tests.
 
-Bundled agent: **Wazuh 4.14.10** (see the changelog for the version in each release).
+Bundled agent: **Wazuh 4.14.11** (see the changelog for the version in each release).
 
 ## Before you start
 
@@ -27,7 +27,7 @@ Bundled agent: **Wazuh 4.14.10** (see the changelog for the version in each rele
 | A Wazuh manager | Version 4.x, reachable from the Home Assistant device. |
 | Port **1514/tcp** open to the manager | Where the agent sends events (UDP if you choose UDP). |
 | Port **1515/tcp** open to the manager | Only needed to enroll the first time. |
-| A compatible manager version | Wazuh requires the manager to be the same version as the agent **or newer**. In testing, the 4.14.9 agent connected to a 4.14.8 manager without trouble. An agent from a newer *minor* line (for example 4.15) will not connect to a 4.14 manager: upgrade the manager first. |
+| A compatible manager version | Wazuh requires the manager to be the same version as the agent **or newer**. In testing, the 4.14.11 agent connected to a 4.14.10 manager without trouble. An agent from a newer *minor* line (for example 4.15) will not connect to a 4.14 manager: upgrade the manager first. |
 | **Protection mode off** for this app | On the app's **Info** tab. Home Assistant shares the device's process namespace with an app only while Protection mode is off, and the agent needs it to run on the device. (To monitor only the app's own container instead, see `monitor_host`.) |
 | A supported device | `aarch64` (Raspberry Pi 4/5, Home Assistant Green and Yellow) or `amd64`. |
 

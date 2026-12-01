@@ -37,7 +37,7 @@ FROM ghcr.io/home-assistant/base-debian:trixie@sha256:d996c8f8ef0096a1ac37567661
 # newer than the agent, so check your manager before bumping this. The
 # scheduled "Wazuh version watch" workflow opens a PR when a newer stable
 # agent is published; the version is only ever set here.
-ARG WAZUH_VERSION=4.14.10
+ARG WAZUH_VERSION=4.14.11
 ARG WAZUH_PKG_REVISION=1
 
 # Fingerprint of the Wazuh package signing key (primary key of

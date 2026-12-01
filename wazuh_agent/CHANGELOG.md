@@ -14,6 +14,7 @@ it will receive (see "Updating" in the documentation).
 ## [1.1.0] = 2026-11-23
 
 Wazuh agent **4.14.11**.
+Updated wazuh agent to 4.14.11
 
 ### Updates
 
