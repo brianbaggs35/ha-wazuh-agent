@@ -33,6 +33,8 @@ Updated wazuh agent to 4.14.11
 - Updated eslint-config-prettier to 10.1.9
 - Updated eslint-plugin-vue to 10.13.0
 - Updated vite to 8.4.0
+- Updated Debian base image digest in Dockerfile
+- Updated CodeQL SARIF Uploads to version 4.39.4
 
 ### Security
 
