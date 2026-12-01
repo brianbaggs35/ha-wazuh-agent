@@ -13,7 +13,7 @@ it will receive (see "Updating" in the documentation).
 
 ## [1.1.0] = 2026-11-23
 
-Wazuh agent **4.14.10**.
+Wazuh agent **4.14.11**.
 
 ### Updates
 
@@ -27,6 +27,11 @@ Wazuh agent **4.14.10**.
 - Updated hadolint to 2.15.1
 - Updated SonarQube Scan Action to 8.5.1
 - Updated Cosign installer to 4.1.4
+- Updated vuetify to 4.3.5
+- Updated eslint to 10.16.0
+- Updated eslint-config-prettier to 10.1.9
+- Updated eslint-plugin-vue to 10.13.0
+- Updated vite to 8.4.0
 
 ### Security
 
