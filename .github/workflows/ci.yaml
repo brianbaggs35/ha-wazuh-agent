@@ -104,7 +104,7 @@ jobs:
 
       - name: Home Assistant app linter
         id: app_linter
-        uses: frenck/action-app-linter@d51677290aef26cdfc835271dd3c7343ce502809  # v2.21.2
+        uses: frenck/action-app-linter@479f4f053b96ed00a83ce2c7d8f858e22475aa98  # v2.21.3
         with:
           path: ./wazuh_agent
 
@@ -377,7 +377,7 @@ jobs:
       - name: Upload the report to code scanning
         if: always()
         continue-on-error: true  # code scanning may be unavailable (forks, private repos without it)
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: trivy-image.sarif
           category: trivy-image
