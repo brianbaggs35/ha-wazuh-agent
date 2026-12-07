@@ -36,10 +36,10 @@ env:
   # Built and loaded within this run only, never pushed. Not named "test-*": Trivy's SARIF puts
   # the image name in the result path and GitHub classifies results under "test" paths as test code.
   IMAGE: ci-wazuh-agent:${{ github.sha }}
-  TRIVY_VERSION: v0.76.2
+  TRIVY_VERSION: v0.77.0
   TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db:2,public.ecr.aws/aquasecurity/trivy-db:2
   PYYAML_VERSION: "6.0.4"
-  COVERAGE_VERSION: "7.17.5"
+  COVERAGE_VERSION: "7.18.0"
 
 jobs:
   lint:
@@ -75,7 +75,7 @@ jobs:
       - name: Dockerfile
         id: dockerfile
         run: |
-          docker run --rm -v "${PWD}:/w:ro" hadolint/hadolint:v2.15.1 \
+          docker run --rm -v "${PWD}:/w:ro" hadolint/hadolint:v2.16.0 \
             hadolint --config /w/.hadolint.yaml /w/wazuh_agent/Dockerfile
           echo "::notice::Dockerfile lint passed."
 

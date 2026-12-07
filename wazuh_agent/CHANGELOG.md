@@ -19,6 +19,11 @@ Wazuh agent **4.14.11**.
 
 - Updated ha-wazuh-agent to version 1.1.1
 - Updated cross-spawn to 7.1.2, glob to 14.0.8 and minimatch to 11.0.10 in the status page's build tooling
+- Updated vue to 3.5.47, vuetify to 4.3.6, vite to 8.4.1, @vitejs/plugin-vue to 6.1.1, vue-tsc to 3.4.1 and prettier to 3.10.2 (TypeScript stays on 6)
+- Updated the Node.js and Go builder image digests in Dockerfile
+- Updated Trivy to 0.77.0 in CI and release workflows
+- Updated hadolint to 2.16.0
+- Updated coverage to 7.18.0 in ci.yaml
 
 ### Security
 

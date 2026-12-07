@@ -14,7 +14,7 @@
 # binary and the built web files: no Node, no Go toolchain, no packages to patch at runtime.
 # Both builder images are pinned by digest; Dependabot keeps them current.
 # ---------------------------------------------------------------------------------------------
-FROM node:26-trixie-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc AS ui-web
+FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS ui-web
 WORKDIR /web
 COPY ui/web/package.json ui/web/package-lock.json ./
 # --ignore-scripts: no dependency may run code during installation.
@@ -22,7 +22,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY ui/web ./
 RUN npm run build
 
-FROM golang:1.27.4-trixie@sha256:f18c3d73a184fb0582828510722e723b63a93f7188d11dd223d9be6f6880e65d AS ui-server
+FROM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS ui-server
 WORKDIR /src
 COPY ui/server ./
 # Standard library only (no third-party modules); static, stripped, reproducible.
