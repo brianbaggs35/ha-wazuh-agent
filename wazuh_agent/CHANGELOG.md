@@ -18,6 +18,12 @@ Wazuh agent **4.14.11**.
 ### Updates
 
 - Updated ha-wazuh-agent to version 1.1.1
+- Updated cross-spawn to 7.1.2, glob to 14.0.8 and minimatch to 11.0.10 in the status page's build tooling
+
+### Security
+
+- Upgrade the image's OpenSSL packages (`libssl3t64`, `openssl`, `openssl-provider-legacy`) to the Debian security release 3.5.10-1~deb13u1, which closes the open Trivy code scanning alerts for OpenSSL (denial of service in QUIC stream and frame handling, AES-GCM-SIV, DANE TLSA, TLS key-share, CMS/PKCS#7 and EC certificate processing; CVE-2026-107494 and CVE-2026-124709 among them).
+- Fix the four Dependabot alerts in the status page's development dependencies: cross-spawn (critical, GHSA-ghv9-86vm-4v8m), glob (GHSA-qxr8-q827-836c) and minimatch (GHSA-g3hv-75wg-m249, GHSA-3924-r96c-gp9w). They are build and test tooling only and never reach the image.
 
 ## [1.1.0] = 2026-11-23
 
