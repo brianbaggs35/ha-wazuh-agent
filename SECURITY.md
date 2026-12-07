@@ -21,8 +21,11 @@ new agent version is released and the app is updated.
 
 ## Design notes relevant to security
 
-- The app asks Home Assistant for no extra privileges and ships an AppArmor profile; its
-  security rating is checked in CI.
+- The app is the Wazuh agent of the Home Assistant OS device, so it asks Home Assistant for
+  deliberate access: the host's process namespace, network and name, and the `SYS_PTRACE` and
+  `SYS_ADMIN` capabilities (security rating 3 of 8). It does not ask for full access, the Docker
+  API or published ports, and it ships an AppArmor profile. CI fails if it requests anything
+  beyond that reviewed list or if the rating changes without review.
 - Secrets (the registration password) are written to a file readable by root and the agent's
   account, never to the configuration file, a command line or the log.
 - The content of `secrets.yaml`, `.storage` and `/ssl` is never sent to the manager by default.
