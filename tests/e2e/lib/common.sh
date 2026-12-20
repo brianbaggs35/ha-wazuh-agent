@@ -269,7 +269,8 @@ agent_events_reach() {
 }
 
 # agent_db CONTAINER DATABASE SQL -> the rows of a query on one of the agent's databases (under /var/ossec/queue),
-# one line per row, columns joined with "|". The file is copied out first and read there: the agent has it open.
+# one line per row, columns joined with "|". The file is copied out first and read there: the agent has it open, and
+# what it wrote last may still be in the write-ahead log next to it, so that is copied as well.
 agent_db() {
     local c="$1" database="$2" sql="$3" copy rc
     copy="$(mktemp)"
@@ -277,17 +278,27 @@ agent_db() {
         rm -f "${copy}"
         return 1
     fi
+    docker exec "${c}" cat "/data/ossec/queue/${database}-wal" > "${copy}-wal" 2> /dev/null || rm -f "${copy}-wal"
     python3 -I -c '
 import sqlite3
 import sys
 
-connection = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+connection = sqlite3.connect(sys.argv[1])
 for row in connection.execute(sys.argv[2]):
     print("|".join("" if value is None else str(value) for value in row))
 ' "${copy}" "${sql}"
     rc=$?
-    rm -f "${copy}"
+    rm -f "${copy}" "${copy}-wal" "${copy}-shm"
     return "${rc}"
+}
+
+# fim_diagnostics CONTAINER: what the agent's file integrity database holds, for a test that did not find its file
+fim_diagnostics() {
+    local c="$1"
+    info "the agent's file integrity database:"
+    docker exec "${c}" ls -la /data/ossec/queue/fim/db 2>&1 | sed 's/^/        /' || true
+    agent_db "${c}" fim/db/fim.db "SELECT name FROM sqlite_master WHERE type = 'table'" 2>&1 | sed 's/^/        table: /' || true
+    agent_db "${c}" fim/db/fim.db "SELECT path, substr(hash_sha256, 1, 12) FROM file_entry LIMIT 15" 2>&1 | sed 's/^/        entry: /' || true
 }
 
 # agent_db_has CONTAINER DATABASE SQL: the query returns a row (a predicate for wait_for)

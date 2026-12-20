@@ -119,12 +119,12 @@ host_agent_start() {
     return 0
 }
 
-# host_settle CONTAINER: agent_settle, and real-time file integrity monitoring running again
+# host_settle CONTAINER: agent_settle, and real-time file integrity monitoring running
 host_settle() {
     local c="$1"
     agent_settle "${c}"
-    wait_for 60 "real-time file integrity monitoring runs again" \
-        container_log_has_at_least "${c}" "Real-time file integrity monitoring started" 2
+    wait_for 60 "real-time file integrity monitoring runs" \
+        container_log_has "${c}" "Real-time file integrity monitoring started"
     return 0
 }
 

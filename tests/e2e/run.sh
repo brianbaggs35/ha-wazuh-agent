@@ -169,6 +169,7 @@ scenario_fim() {
             pass "the agent saw the change of ${path}"
         else
             fail "the agent saw the change of ${path}"
+            fim_diagnostics "${c}"
         fi
     done
     sleep 10
@@ -600,7 +601,7 @@ scenario_token() {
     assert "the agent trusts the manager's certificate authority it was given by the token" \
         docker exec "${c}" test -s /data/ossec/etc/certs/root-ca.pem
     assert "the agent keeps the secret it needs to enroll again" docker exec "${c}" test -s /data/ossec/etc/reenroll.secret
-    [[ "$(docker exec "${c}" stat -c '%a' /data/ossec/etc/reenroll.secret)" =~ ^[46]0$ ]] \
+    [[ "$(docker exec "${c}" stat -c '%a' /data/ossec/etc/reenroll.secret)" =~ ^[0-7][0-7]0$ ]] \
         && pass "the secret for enrolling again is not readable by everyone" || fail "the secret for enrolling again is not readable by everyone"
     assert "the token is used once: the app removes the file it handed to the agent" \
         bash -c "! docker exec ${c} test -e /data/ossec/etc/enrollment_token"
@@ -773,6 +774,7 @@ scenario_host() {
             pass "the agent saw the change of the host's ${path}"
         else
             fail "the agent saw the change of the host's ${path}"
+            fim_diagnostics "${c}"
         fi
     done
     check_equal "no entry of this agent carries the app's own path of the Home Assistant folder" \

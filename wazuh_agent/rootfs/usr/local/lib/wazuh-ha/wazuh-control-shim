@@ -13,6 +13,10 @@
 # Usage: wazuh-control {start|stop|restart|reload|status|info ...}
 set -u
 
+# The app starts and supervises the agent, never systemd: Wazuh's script must keep every action to itself, and
+# must not ask the host's systemd about a unit (when the agent runs in the host's file system it can see one).
+export WAZUH_CONTROL_SKIP_SYSTEMD=1
+
 here="$(cd "$(dirname "$0")" && pwd)" || exit 1
 
 case "${1:-}" in
