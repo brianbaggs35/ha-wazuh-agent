@@ -250,13 +250,37 @@ def check_versions(config: dict) -> None:
         err("Dockerfile: the entrypoint must be /usr/local/bin/wazuh-ha-entrypoint (the app supervises itself)")
     wazuh = re.search(r"^ARG WAZUH_VERSION=(\S+)", dockerfile, re.MULTILINE)
     if not wazuh or not SEMVER.match(wazuh.group(1)):
-        err("Dockerfile: ARG WAZUH_VERSION must be a plain version such as 4.14.9")
+        err("Dockerfile: ARG WAZUH_VERSION must be a plain version such as 5.0.0")
     fingerprint = re.search(r"^ARG WAZUH_GPG_FINGERPRINT=([0-9A-F]{40})$", dockerfile, re.MULTILINE)
     if not fingerprint:
         err("Dockerfile: ARG WAZUH_GPG_FINGERPRINT must hold the 40 hex digit signing key fingerprint")
     plain = changelog.replace("*", "")
     if wazuh and f"Wazuh {wazuh.group(1)}" not in plain and f"Wazuh agent {wazuh.group(1)}" not in plain:
         err(f"CHANGELOG.md never mentions Wazuh agent {wazuh.group(1)}")
+    check_package_repository(dockerfile, wazuh.group(1) if wazuh else "")
+
+
+def check_package_repository(dockerfile: str, wazuh_version: str) -> None:
+    """The image installs from one Wazuh package repository, and the places that look for newer agents must look in it.
+
+    Wazuh publishes each major version in its own repository (4.x stops at 4.14.11; 5.x starts at 5.0.0), so an
+    agent of one major version in the other's repository is a build that fails, or an update check that goes quiet.
+    """
+    repo = re.search(r"https://packages\.wazuh\.com/(\S+?)/apt/ stable main", dockerfile)
+    if not repo:
+        err("Dockerfile: the Wazuh apt repository line was not found")
+        return
+    path = repo.group(1)
+    expected = {"4": "4.x", "5": "production/5.x"}.get(wazuh_version.split(".")[0])
+    if expected and path != expected:
+        err(f"Dockerfile: Wazuh {wazuh_version} is published in the {expected} repository, not {path}")
+    watchers = {
+        "scripts/wazuh_update.py": (ROOT / "scripts" / "wazuh_update.py"),
+        "wazuh_agent/ui/server/updates.go": (APP / "ui" / "server" / "updates.go"),
+    }
+    for name, file in watchers.items():
+        if f"packages.wazuh.com/{path}/apt/dists/" not in file.read_text(encoding="utf-8"):
+            err(f"{name}: must look for new agents in the repository the Dockerfile installs from ({path})")
 
 
 def check_files(config: dict) -> None:

@@ -1,0 +1,5 @@
+# A token is a secret: it goes to the enrollment_token file, never into ossec.conf
+has: <endpoint>[2001:db8::1]:1517</endpoint>
+has: <verification_mode>none</verification_mode>
+no: eyJhbGci
+no: <authorization_pass_path>

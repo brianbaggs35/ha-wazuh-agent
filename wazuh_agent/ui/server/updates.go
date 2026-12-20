@@ -17,7 +17,7 @@ import (
 // The sources are fixed in code on purpose: nothing configurable can redirect the update check to
 // an address of someone's choosing.
 const (
-	packagesURLFormat = "https://packages.wazuh.com/4.x/apt/dists/stable/main/binary-%s/Packages.gz"
+	packagesURLFormat = "https://packages.wazuh.com/production/5.x/apt/dists/stable/main/binary-%s/Packages.gz"
 	supervisorURL     = "http://supervisor"
 
 	updateTTL       = 6 * time.Hour

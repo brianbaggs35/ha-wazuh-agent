@@ -1,0 +1,1 @@
+has: enrollment_ca_path: leave it empty when manager_tls_verification is system

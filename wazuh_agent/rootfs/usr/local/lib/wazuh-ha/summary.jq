@@ -2,8 +2,8 @@
 #
 #   jq -n --slurpfile c context.json --slurpfile i info.json -f summary.jq
 #
-# Nothing secret goes in here: the registration password, the certificate paths' contents and the
-# agent key never appear, only whether a password or certificate verification is configured.
+# Nothing secret goes in here: the registration password, the enrollment token, the certificate paths' contents
+# and the agent key never appear, only whether a password, a token or certificate verification is configured.
 
 $c[0] as $c
 | $i[0] as $i
@@ -14,19 +14,22 @@ $c[0] as $c
     agent: {
       name: $c.enrollment.agent_name,
       groups: ($c.enrollment.groups | if . == "" then [] else split(",") end),
-      config_profile: $c.client.config_profile,
+      config_profile: $c.agent.config_profile,
       version: ""
     },
+    # Wazuh 5 connects to one manager over HTTPS; the same address and port serve enrollment too.
     manager: {
-      addresses: ([$c.servers[].address] | unique),
-      port: ($c.servers[0].port // 1514),
-      protocol: ($c.servers[0].protocol // "tcp"),
+      addresses: [($c.manager.endpoint | capture("^(?<host>.+):[0-9]+$").host | ltrimstr("[") | rtrimstr("]"))],
+      port: ($c.manager.endpoint | capture(":(?<port>[0-9]+)$").port | tonumber),
+      protocol: "https",
       enrollment: {
         enabled: ($c.enrollment.enabled | yes),
-        address: $c.enrollment.address,
-        port: $c.enrollment.port,
         password_set: $c.enrollment.use_password,
-        verified: ($c.enrollment.ca_path != "")
+        token_set: $c.enrollment.use_token,
+        # The agent verifies the manager's certificate unless told not to, once it has a CA to verify against:
+        # one named in the options, or the one an enrollment token pins and installs.
+        verified: ($c.ssl.verification_mode != "none"
+                   and ($c.ssl.ca_path != "" or $c.enrollment.use_token or ($c.ssl.verification_mode | IN("full", "certificate", "system"))))
       }
     },
     modules: {

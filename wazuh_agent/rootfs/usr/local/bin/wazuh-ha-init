@@ -5,7 +5,7 @@
 #   1. put the agent's files on the persistent /data volume (and refresh the
 #      program files after an app update without touching the agent's identity)
 #   2. render ossec.conf from the app options
-#   3. write the enrollment password to the file Wazuh reads it from
+#   3. write the enrollment token and password to the files Wazuh reads them from
 #   4. have Wazuh check the configuration before anything is started
 # ==============================================================================
 set -euo pipefail
@@ -21,7 +21,9 @@ readonly HOST_FACTS="${RUNTIME}/host.json"
 
 # What belongs to this installation and must survive an app update.
 readonly KEEP_TOP_LEVEL=(etc queue logs var tmp .ssh VERSION.json)
-readonly KEEP_IN_ETC=(client.keys ossec.conf local_internal_options.conf authd.pass shared)
+# certs and reenroll.secret are what a Wazuh 5 agent keeps of its enrollment: the CA it trusts and the secret
+# that lets it get a new key under the same ID. enrollment_token is a token waiting to be used.
+readonly KEEP_IN_ETC=(client.keys ossec.conf local_internal_options.conf authd.pass enrollment_token certs reenroll.secret shared)
 
 install_agent_files() {
     if [[ ! -e "${LIVE}/VERSION.json" ]]; then
@@ -152,6 +154,60 @@ write_runtime_info() {
         '$s + {app_version: ($a.version // null), journal_available: $j, host: $h}' > "${RUNTIME}/info.json"
 }
 
+# Whether the only complaints in a daemon's output are about TLS files it cannot read (error 4118, and 1215 which follows it).
+only_unreadable_tls_files() {
+    local output="$1" line found=1
+    while IFS= read -r line; do
+        [[ "${line}" == *" ERROR: "* ]] || continue
+        if [[ "${line}" == *"(4118)"* ]]; then
+            found=0
+        elif [[ "${line}" != *"(1215)"* ]]; then
+            return 1
+        fi
+    done <<< "${output}"
+    return "${found}"
+}
+
+# The agent enrolls with a token on its first start: the token is a file that only root can read, which the agent
+# uses once and deletes. It is left in place only while the agent has no CA to trust or no key, so an agent that
+# is enrolled and verifying is never handed a token again, and a token the user cleared does not linger.
+write_enrollment_token() {
+    local token wanted=false
+    token="$(jq -r '.enrollment_token // ""' "${OPTIONS}")"
+    if [[ -n "${token}" ]] \
+        && { [[ ! -s "${LIVE}/etc/client.keys" ]] || [[ ! -s "${LIVE}/etc/certs/root-ca.pem" ]]; }; then
+        wanted=true
+    fi
+    if [[ "${wanted}" == true ]]; then
+        (umask 0177 && printf '%s' "${token}" > "${LIVE}/etc/enrollment_token")
+        chown root:root "${LIVE}/etc/enrollment_token"
+        chmod 0600 "${LIVE}/etc/enrollment_token"
+    else
+        rm -f "${LIVE}/etc/enrollment_token"
+    fi
+    unset token
+}
+
+# Options that only Wazuh 4 understood. They stay valid so that an update never rejects a saved configuration,
+# but a Wazuh 5 agent ignores them; say so when one has a value that would have done something.
+warn_about_wazuh_4_options() {
+    local failover labels
+    failover="$(jq -r '(.manager_failover_addresses // []) | length' "${OPTIONS}")"
+    if [[ "${failover}" -gt 0 ]]; then
+        bashio::log.warning "manager_failover_addresses is ignored: a Wazuh 5 agent connects to one manager (${failover} extra address(es) set)."
+    fi
+    labels="$(jq -r '(.agent_labels // []) | length' "${OPTIONS}")"
+    if [[ "${labels}" -gt 0 ]]; then
+        bashio::log.warning "agent_labels is ignored: Wazuh 5 removed agent labels."
+    fi
+    if [[ "$(jq -r '.manager_protocol // "tcp"' "${OPTIONS}")" == udp ]]; then
+        bashio::log.warning "manager_protocol udp is ignored: a Wazuh 5 agent always connects over HTTPS."
+    fi
+    if [[ -n "$(jq -r '.enrollment_address // ""' "${OPTIONS}")" ]]; then
+        bashio::log.warning "enrollment_address is ignored: a Wazuh 5 agent enrolls with the manager address."
+    fi
+}
+
 main() {
     mkdir -p "${RUNTIME}"
     [[ -r "${OPTIONS}" ]] || bashio::exit.nok "Cannot read the app options at ${OPTIONS}."
@@ -165,8 +221,9 @@ main() {
     if [[ "$(jq -r '.force_reenroll // false' "${OPTIONS}")" == "true" ]]; then
         bashio::log.warning "force_reenroll is on: discarding the saved agent key; the agent will enroll again."
         bashio::log.warning "Turn force_reenroll off once the agent shows as active in Wazuh, or it will re-enroll on every start."
-        # Recreate it empty with the ownership and mode the package gives it (not the umask default).
-        rm -f "${LIVE}/etc/client.keys"
+        # Recreate it empty with the ownership and mode the package gives it (not the umask default). The
+        # re-enrollment secret belongs to the old key, so it goes too.
+        rm -f "${LIVE}/etc/client.keys" "${LIVE}/etc/reenroll.secret"
         install -o root -g wazuh -m 0640 /dev/null "${LIVE}/etc/client.keys"
     fi
 
@@ -248,6 +305,9 @@ main() {
     fi
     unset password
 
+    write_enrollment_token
+    warn_about_wazuh_4_options
+
     # Warn early about files the configuration points at but cannot be read.
     local path
     while IFS= read -r path; do
@@ -262,8 +322,14 @@ main() {
     local daemon output line
     for daemon in wazuh-agentd wazuh-execd wazuh-logcollector wazuh-modulesd wazuh-syscheckd; do
         if ! output="$("${LIVE}/bin/${daemon}" -t 2>&1)"; then
-            printf '%s\n' "${output}" >&2
-            bashio::exit.nok "Wazuh rejected the generated configuration (${daemon}); see the lines above."
+            # The CA and certificate the agent is told to use are at their paths on the host, which this
+            # container cannot see; the agent checks them again where it runs (wazuh-ha-host).
+            if [[ "$(host_mode)" == host ]] && only_unreadable_tls_files "${output}"; then
+                bashio::log.notice "The TLS files named in the options are in the host's file system; they are checked when the agent starts."
+            else
+                printf '%s\n' "${output}" >&2
+                bashio::exit.nok "Wazuh rejected the generated configuration (${daemon}); see the lines above."
+            fi
         fi
         while IFS= read -r line; do
             # The check runs in this container. A policy file in the host's file system is not here to

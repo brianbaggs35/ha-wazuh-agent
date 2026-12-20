@@ -14,35 +14,47 @@ configuration:
   manager_address:
     name: Wazuh manager address
     description: >-
-      Required. The IP address or host name of your Wazuh manager. The agent
-      connects to it for events (port 1514) and, the first time, to enroll
-      (port 1515).
-  manager_port:
-    name: Manager port
-    description: Port the manager receives agent events on. The Wazuh default is 1514.
-  manager_protocol:
-    name: Manager protocol
-    description: Transport used for events. TCP (default) is reliable; UDP is lighter but can lose events.
-  manager_failover_addresses:
-    name: Failover manager addresses
+      Required. The IP address or host name of your Wazuh 5 manager, without a scheme or a port. The agent
+      connects to it over HTTPS, for events and to enroll (port 1517 unless you change it below). When you
+      enroll with a token, use the address the token was made for.
+  manager_https_port:
+    name: Manager HTTPS port
+    description: Port the manager's agent listener (remoted) serves HTTPS on. The Wazuh 5 default is 1517.
+  manager_tls_verification:
+    name: Verify the manager's certificate
     description: >-
-      Extra manager addresses, tried in order if the primary is unreachable
-      (a Wazuh cluster). They use the same port and protocol.
+      Automatic (default): the agent checks the manager's certificate against the CA it has. An enrollment
+      token installs that CA, and so does "Manager CA certificate" below. Without either, the agent connects
+      without verifying the manager and says so in its log. Certificate: check the CA chain. Full: also check
+      the host name. System: use the system's CA list. None: never verify (not recommended).
+  manager_port:
+    name: Manager port (Wazuh 4 only)
+    description: No effect with Wazuh 5, which connects over HTTPS (see "Manager HTTPS port"). Kept so that an
+      existing configuration stays valid.
+  manager_protocol:
+    name: Manager protocol (Wazuh 4 only)
+    description: No effect with Wazuh 5, which always uses HTTPS. Kept so that an existing configuration stays valid.
+  manager_failover_addresses:
+    name: Failover manager addresses (Wazuh 4 only)
+    description: >-
+      No effect with Wazuh 5, whose agent connects to one manager. The app logs a warning when this is not
+      empty. Kept so that an existing configuration stays valid.
   server_max_retries:
-    name: Connection retries
-    description: How many times the agent retries a manager before moving on to the next one.
+    name: Connection retries (Wazuh 4 only)
+    description: No effect with Wazuh 5. Kept so that an existing configuration stays valid.
   server_retry_interval:
-    name: Retry interval (seconds)
-    description: Seconds between connection retries.
+    name: Retry interval, seconds (Wazuh 4 only)
+    description: No effect with Wazuh 5. Kept so that an existing configuration stays valid.
   notify_time:
     name: Keep-alive interval (seconds)
     description: How often the agent tells the manager it is alive. Lower values detect a dead agent sooner.
   time_reconnect:
-    name: Reconnect time (seconds)
-    description: How long the agent waits before reconnecting after losing the manager.
+    name: Reconnect time, seconds (Wazuh 4 only)
+    description: No effect with Wazuh 5. Kept so that an existing configuration stays valid.
   crypto_method:
-    name: Encryption method
-    description: Encryption for the agent-manager channel. Keep AES unless an old manager forces otherwise.
+    name: Encryption method (Wazuh 4 only)
+    description: No effect with Wazuh 5, which secures the connection with TLS 1.3. Kept so that an existing
+      configuration stays valid.
   auto_restart:
     name: Restart on new configuration
     description: Restart the agent automatically when the manager pushes new centralized configuration.
@@ -52,14 +64,15 @@ configuration:
       Profile name(s) the manager can target with `<agent_config profile="...">` in agent.conf.
       The default "homeassistant" lets you push settings to all Home Assistant agents.
   buffer_enabled:
-    name: Event buffer
-    description: Buffer events when the manager is slow or unreachable so bursts are not lost.
+    name: Event buffer (Wazuh 4 only)
+    description: No effect with Wazuh 5, which batches events by itself. Kept so that an existing configuration
+      stays valid.
   buffer_queue_size:
-    name: Buffer size (events)
-    description: Maximum number of events held in the agent buffer.
+    name: Buffer size, events (Wazuh 4 only)
+    description: No effect with Wazuh 5. Kept so that an existing configuration stays valid.
   buffer_events_per_second:
-    name: Buffer rate (events per second)
-    description: Maximum events per second sent to the manager from the buffer.
+    name: Buffer rate, events per second (Wazuh 4 only)
+    description: No effect with Wazuh 5. Kept so that an existing configuration stays valid.
 
   # ---- Enrollment -----------------------------------------------------------
   enrollment_enabled:
@@ -68,21 +81,31 @@ configuration:
       Register with the manager on first start. Turn off only if you create the
       agent on the manager yourself and supply the key as /data/ossec/etc/client.keys.
   enrollment_address:
-    name: Enrollment server address
-    description: Address of the manager's enrollment service (authd) if it differs from the manager address.
+    name: Enrollment server address (Wazuh 4 only)
+    description: No effect with Wazuh 5, which enrolls with the manager address above. Kept so that an existing
+      configuration stays valid.
   enrollment_port:
-    name: Enrollment port
-    description: Port of the enrollment service. The Wazuh default is 1515.
+    name: Enrollment port (Wazuh 4 only)
+    description: No effect with Wazuh 5, which enrolls on the manager's HTTPS port. Kept so that an existing
+      configuration stays valid.
+  enrollment_token:
+    name: Enrollment token
+    description: >-
+      A token made on your Wazuh 5 manager (Agents management, Enrollment tokens, or the manager's API). The
+      agent uses it once, on its first start, to register and to install the manager's CA, which it then
+      verifies. This is the recommended way to enroll. Once the agent is registered you can clear the token.
   enrollment_password:
     name: Registration password
     description: >-
-      The password your manager requires for new agents (the manager's authd.pass).
-      Leave empty if your manager does not require one.
+      The password your manager requires for new agents (the manager's authd.pass), as an alternative to a
+      token. Without a token or a CA the agent cannot verify the manager on this first connection.
+      Leave empty if you use a token.
   enrollment_ca_path:
     name: Manager CA certificate
     description: >-
-      Path to the CA certificate that signed the manager's enrollment certificate,
-      for example /config/ca.pem. Enables verification of the manager's identity.
+      Path to the CA certificate that signed the manager's HTTPS certificate, for example /config/ca.pem.
+      Enables verification of the manager's identity when you enroll with a password. A token does not
+      need it. The app refuses to start when the file is missing.
   enrollment_certificate_path:
     name: Agent certificate
     description: >-
@@ -95,7 +118,8 @@ configuration:
       Set together with the certificate.
   enrollment_delay:
     name: Delay after enrollment (seconds)
-    description: How long the agent waits after enrolling before it connects, so the manager can register the key.
+    description: How long the agent waits after enrolling with a password before it connects. Enrolling with a token
+      skips it.
   enrollment_use_source_ip:
     name: Register with the source IP
     description: Register the agent with the IP address it connects from instead of "any". Leave off behind NAT.
@@ -116,13 +140,12 @@ configuration:
 
   # ---- Identity -------------------------------------------------------------
   auto_labels:
-    name: Add Home Assistant labels
+    name: Add Home Assistant labels (Wazuh 4 only)
     description: >-
-      Tag the agent with the Home Assistant OS, Core and Supervisor versions, machine
-      type and architecture so you can filter on them in the Wazuh dashboard.
+      No effect with Wazuh 5, which removed agent labels. Kept so that an existing configuration stays valid.
   agent_labels:
-    name: Custom labels
-    description: Your own key/value labels added to every event this agent sends.
+    name: Custom labels (Wazuh 4 only)
+    description: No effect with Wazuh 5, which removed agent labels. Kept so that an existing configuration stays valid.
     fields:
       key:
         name: Key
@@ -260,8 +283,8 @@ configuration:
     name: Full scan interval (seconds)
     description: How often a complete scan runs. Real-time directories are watched continuously in addition.
   fim_scan_on_start:
-    name: Scan on start
-    description: Run a scan when the agent starts.
+    name: Scan on start (Wazuh 4 only)
+    description: No effect with Wazuh 5. Kept so that an existing configuration stays valid.
   fim_directories:
     name: Monitored directories
     description: >-
@@ -333,8 +356,8 @@ configuration:
     name: Synchronization interval
     description: A number followed by s, m, h or d. Default 5m.
   fim_sync_max_eps:
-    name: Synchronization rate
-    description: Maximum synchronization messages per second.
+    name: Synchronization rate (Wazuh 4 only)
+    description: No effect with Wazuh 5. Kept so that an existing configuration stays valid.
 
   # ---- Rootkit and policy checks -------------------------------------------
   rootcheck_enabled:
@@ -344,11 +367,13 @@ configuration:
     name: Rootkit check interval (seconds)
     description: How often the checks run.
   rootcheck_check_files:
-    name: Check for rootkit files
-    description: Look for files known to belong to rootkits.
+    name: Check for rootkit files (Wazuh 4 only)
+    description: No effect with Wazuh 5, which dropped this check (file integrity monitoring covers it). Kept so
+      that an existing configuration stays valid.
   rootcheck_check_trojans:
-    name: Check for trojaned binaries
-    description: Look for system binaries that were replaced.
+    name: Check for trojaned binaries (Wazuh 4 only)
+    description: No effect with Wazuh 5, which dropped this check (file integrity monitoring covers it). Kept so
+      that an existing configuration stays valid.
   rootcheck_check_dev:
     name: Check /dev
     description: Look for unexpected files in /dev.
@@ -388,8 +413,8 @@ configuration:
     name: SCA - interval
     description: A number followed by s, m, h, d, w or M. Default 12h.
   sca_skip_nfs:
-    name: SCA - skip network filesystems
-    description: Do not scan NFS and CIFS mounts.
+    name: SCA - skip network filesystems (Wazuh 4 only)
+    description: No effect with Wazuh 5. Kept so that an existing configuration stays valid.
   sca_policies:
     name: SCA - policy files
     description: >-

@@ -354,11 +354,27 @@ probe() {
     return 0
 }
 
+# Whether the only complaints in a daemon's output are about TLS files it cannot read (error 4118, and 1215 which
+# follows it). The options name those files at their place on the host, which this container cannot see; the agent
+# checks them again where it runs, and does not start without them.
+only_unreadable_tls_files() {
+    local output="$1" line found=1
+    while IFS= read -r line; do
+        [[ "${line}" == *" ERROR: "* ]] || continue
+        if [[ "${line}" == *"(4118)"* ]]; then
+            found=0
+        elif [[ "${line}" != *"(1215)"* ]]; then
+            return 1
+        fi
+    done <<< "${output}"
+    return "${found}"
+}
+
 # The same check wazuh-control makes before it starts anything: every daemon accepts the configuration.
 test_configuration() {
     local daemon output
     for daemon in "${DAEMONS[@]}"; do
-        if ! output="$("${OSSEC}/bin/${daemon}" -t 2>&1)"; then
+        if ! output="$("${OSSEC}/bin/${daemon}" -t 2>&1)" && ! only_unreadable_tls_files "${output}"; then
             printf '%s\n' "${output}" >&2
             return 1
         fi

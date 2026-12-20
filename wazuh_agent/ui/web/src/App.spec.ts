@@ -29,7 +29,7 @@ beforeEach(() => {
   mocked.logs.mockResolvedValue(['2026/10/15 11:00:00 wazuh-agentd: INFO: Started'])
   mocked.updates.mockResolvedValue(makeUpdates())
   mocked.connectionTest.mockResolvedValue([
-    { host: '10.0.0.5', port: 1514, purpose: 'events', tested: true, reachable: true, millis: 3 },
+    { host: '10.0.0.5', port: 1517, purpose: 'manager', tested: true, reachable: true, millis: 3 },
   ])
 })
 

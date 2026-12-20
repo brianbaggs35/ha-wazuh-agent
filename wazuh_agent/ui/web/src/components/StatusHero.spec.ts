@@ -19,8 +19,8 @@ describe('StatusHero', () => {
     const text = mountHero(makeStatus()).text()
     expect(text).toContain('homeassistant')
     expect(text).toContain('001')
-    expect(text).toContain('10.0.0.5:1514 (TCP)')
-    expect(text).toContain('4.14.9')
+    expect(text).toContain('10.0.0.5:1517 (HTTPS)')
+    expect(text).toContain('5.0.0')
   })
 
   it.each(Object.keys(stateLook) as StateName[])(
@@ -70,7 +70,7 @@ describe('StatusHero', () => {
 
   it('says "not set" when no manager address is configured', () => {
     const none = { ...summary, manager: { ...summary.manager, addresses: [] } }
-    expect(mountHero(makeStatus({ summary: none })).text()).toContain('not set:1514')
+    expect(mountHero(makeStatus({ summary: none })).text()).toContain('not set:1517')
   })
 
   it('shows a dash for a missing Wazuh version', () => {

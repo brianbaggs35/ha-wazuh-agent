@@ -121,6 +121,29 @@ check_python_pid_among_others() {
     return 0
 }
 
+# Wazuh 5 reloads the agent by running bin/wazuh-control itself: here a reload or restart is a request to the app, which
+# restarts the agent the way it started it, and every other command is Wazuh's own.
+check_control_shim() {
+    local out
+    out="$(docker run --rm --entrypoint bash "${IMAGE}" -c '
+        cp -a /var/ossec.dist /tmp/ossec
+        mkdir -p /tmp/ossec/logs /tmp/ossec/var/run
+        cd /tmp/ossec
+        bin/wazuh-control reload; echo "reload rc=$?"
+        echo "request=$(cat var/run/ha-restart.request)"
+        bin/wazuh-control restart; echo "restart rc=$?"
+        echo "request=$(cat var/run/ha-restart.request)"
+        echo "logged=$(grep -c "bin/wazuh-control" logs/active-responses.log)"
+        echo "other=$(bin/wazuh-control 2>&1 | grep -c "^Usage")"' 2>&1 | paste -sd" " -)"
+    local want="reload rc=0 request=reload restart rc=0 request=restart logged=2 other=1"
+    if [[ "${out}" == "${want}" ]]; then
+        pass "wazuh-control: a reload or restart asks the app, anything else is Wazuh's own"
+    else
+        fail "wazuh-control: expected '${want}', got '${out}'"
+    fi
+    return 0
+}
+
 # check_facts NAME OPTIONS-FILE JQ-TEST... [-- docker run options...]
 # Runs `wazuh-ha-host facts` in the image and checks the answer against each jq test.
 check_facts() {
@@ -165,6 +188,9 @@ for python_file in "${FIXTURES}"/pythonpid/*.cmdline; do
     check_python_pid "$(basename "${python_file}" .cmdline)"
 done
 check_python_pid_among_others
+
+printf '\n\033[1mhow Wazuh reloads the agent\033[0m\n'
+check_control_shim
 
 printf '\n\033[1mwhether the host can be reached\033[0m\n'
 # The default privileges of a container: no SYS_ADMIN, no SYS_PTRACE.

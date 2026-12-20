@@ -14,9 +14,9 @@
 #   python_program_start NAME COMMAND-LINE PACKAGE:VERSION...       start a stand-in for Core or the Supervisor
 #   host_agent_start NAME DATA-VOLUME HOST [docker run options...]  start the app, in host mode
 #   host_settle CONTAINER                                           wait out the agent's first restart
-#   manager_api PATH                                                the manager API's answer (JSON)
 #   manager_agent_ip / manager_knows_agent_ip                       the address the manager has for an agent
-#   sca_checks / sca_result / sca_has_all_results ...               what the manager has of the app's SCA policy
+#   host_inventory_ready                                            the host's inventory is in the agent's database
+#   sca_checks / sca_result / sca_has_all_results ...               what the agent has of the app's SCA policy
 #   check_equal / check_different DESCRIPTION ACTUAL EXPECTED       one assertion
 
 HOST_IMAGE="${HOST_IMAGE:-debian:bookworm-slim}"
@@ -119,55 +119,46 @@ host_agent_start() {
     return 0
 }
 
-# host_settle CONTAINER: agent_settle, and real-time file integrity monitoring running again
+# host_settle CONTAINER: agent_settle, and real-time file integrity monitoring running
 host_settle() {
     local c="$1"
     agent_settle "${c}"
-    wait_for 60 "real-time file integrity monitoring runs again" \
-        container_log_has_at_least "${c}" "Real-time file integrity monitoring started" 2
+    wait_for 60 "real-time file integrity monitoring runs" \
+        container_log_has "${c}" "Real-time file integrity monitoring started"
     return 0
 }
 
-# manager_api PATH -> the manager API's answer for PATH (for example /syscollector/002/os)
-manager_api() {
-    local path="$1"
-    docker exec "${MANAGER}" bash -c "
-        token=\$(curl -sk -u wazuh:wazuh -X POST 'https://localhost:55000/security/user/authenticate?raw=true')
-        curl -sk -H \"Authorization: Bearer \${token}\" 'https://localhost:55000${path}'"
-    return
-}
-
-# sca_checks AGENT-ID -> "ID RESULT" of every check of the app's policy, as the manager has them
+# sca_checks CONTAINER -> "ID RESULT" of every check of the app's policy, as the agent has them (the manager keeps
+# them in the indexer, which these tests do not run): passed, failed or "not applicable"
 sca_checks() {
-    local id="$1"
-    manager_api "/sca/${id}/checks/home_assistant_os?limit=100" | jq -r '.data.affected_items[]? | "\(.id) \(.result)"' | sort
+    local c="$1"
+    agent_db "${c}" sca/db/sca.db "SELECT id, lower(result) FROM sca_check WHERE policy_id = 'home_assistant_os' ORDER BY id" | tr '|' ' '
     return 0
 }
 
-# sca_result AGENT-ID CHECK-ID -> the manager's result for that check
+# sca_result CONTAINER CHECK-ID -> the agent's result for that check
 sca_result() {
-    local id="$1" check="$2"
-    sca_checks "${id}" | awk -v check="${check}" '$1 == check {print $2}'
+    local c="$1" check="$2"
+    sca_checks "${c}" | awk -v check="${check}" '$1 == check {print $2}'
     return 0
 }
 
-# sca_has_all_results AGENT-ID: the manager has the result of all 8 checks (a predicate for wait_for)
+# sca_has_all_results CONTAINER: all 8 checks were run, none left "not applicable" (a predicate for wait_for)
 sca_has_all_results() {
-    local id="$1"
-    [[ "$(sca_checks "${id}" | wc -l)" -eq 8 ]]
+    local c="$1"
+    [[ "$(sca_checks "${c}" | grep -cE ' (passed|failed)$')" -eq 8 ]]
     return
 }
 
 # manager_agent_ip NAME -> the address the manager has recorded for the agent ("null" until it has one)
 manager_agent_ip() {
     local name="$1"
-    manager_item "/agents?q=name=${name}&select=ip" '.ip'
+    manager_item "${name}" '.ip'
     return
 }
 
 # manager_knows_agent_ip NAME: the manager has an address for the agent (a predicate for wait_for). The agent tells it
-# with its keep-alives, and leaves it out of a keep-alive when it cannot read its own address yet, until the next
-# refresh (client-agent/notify.c), so a check made right after the agent (re)started can find none.
+# the address in its first messages; the one it enrolled from may be recorded first.
 manager_knows_agent_ip() {
     local ip
     ip="$(manager_agent_ip "$1")"
@@ -175,35 +166,45 @@ manager_knows_agent_ip() {
     return
 }
 
-# manager_host_inventory_ready NAME ID: all the host fields asserted by scenario_host have arrived
-manager_host_inventory_ready() {
-    local name="$1" id="$2" agent agent_ip agent_os os hostname cpu
-    local host_processes manager_processes port_process accounts
-    agent="$(manager_api "/agents?q=name=${name}")"
-    agent_ip="$(jq -r '.data.affected_items[0].ip // empty' <<< "${agent}")"
-    agent_os="$(jq -r '.data.affected_items[0].os.name // empty' <<< "${agent}")"
-        os="$(manager_item "/syscollector/${id}/os" '.os.name + " " + .os.version + " (" + .os.platform + ")"')"
-    hostname="$(manager_item "/syscollector/${id}/os" '.hostname')"
-    cpu="$(manager_item "/syscollector/${id}/hardware" '.cpu.name')"
-    host_processes="$(manager_api "/syscollector/${id}/processes?search=perl&limit=1" | jq -r '.data.total_affected_items // 0')"
-    manager_processes="$(manager_api "/syscollector/${id}/processes?search=wazuh-analysisd&limit=1" | jq -r '.data.total_affected_items // 0')"
-    port_process="$(manager_api "/syscollector/${id}/ports?search=perl" | jq -r '([.data.affected_items[]? | select(.local.port == 4242) | .process] | first) // empty')"
-    accounts="$(manager_api "/syscollector/${id}/users?limit=500" | jq -r '[.data.affected_items[].user.name] | join(" ")')"
-
-    [[ -n "${agent_ip}" && "${agent_ip}" != any && "${agent_os}" == "${HOST_OS_NAME}" \
-        && "${os}" == "${HOST_OS_NAME} ${HOST_OS_VERSION} (haos)" && "${hostname}" == "${HOST_HOSTNAME}" \
-        && -n "${cpu}" && "${cpu}" != null && "${cpu}" != "-" \
-        && "${host_processes}" =~ ^[0-9]+$ && "${host_processes}" -ge 1 \
-        && "${manager_processes}" =~ ^[0-9]+$ && "${manager_processes}" -ge 1 \
-        && "${port_process}" == perl && " ${accounts} " == *" root "* && " ${accounts} " == *" wazuh "* ]]
+# host_inventory_ready CONTAINER: all the host fields asserted by scenario_host are in the agent's inventory
+host_inventory_ready() {
+    local c="$1" accounts
+    [[ "$(agent_db "${c}" syscollector/db/local.db "SELECT hostname FROM dbsync_osinfo")" == "${HOST_HOSTNAME}" ]] || return 1
+    [[ "$(agent_db "${c}" syscollector/db/local.db "SELECT count(*) FROM dbsync_processes WHERE name = 'perl'")" -ge 1 ]] || return 1
+    [[ "$(agent_db "${c}" syscollector/db/local.db "SELECT count(*) FROM dbsync_processes WHERE name LIKE 'wazuh-manager%'")" -ge 1 ]] || return 1
+    [[ "$(agent_db "${c}" syscollector/db/local.db "SELECT process_name FROM dbsync_ports WHERE source_port = 4242 AND process_name = 'perl' LIMIT 1")" == perl ]] || return 1
+    accounts=" $(agent_db "${c}" syscollector/db/local.db "SELECT user_name FROM dbsync_users" | tr '\n' ' ')"
+    [[ "${accounts}" == *" root "* && "${accounts}" == *" wazuh "* ]]
     return
 }
 
-# manager_item PATH JQ-FILTER -> JQ-FILTER applied to the first item of the manager API's answer
-manager_item() {
-    local path="$1" filter="$2"
-    manager_api "${path}" | jq -r ".data.affected_items[0] | ${filter}"
+# agent_events_settled CONTAINER SECONDS: the agent has produced no event for that long (a predicate for wait_for, which
+# calls it every two seconds: it waits inside, so give wait_for a timeout longer than SECONDS)
+agent_events_settled() {
+    local c="$1" seconds="$2" before
+    before="$(agent_events "${c}")"
+    sleep "${seconds}"
+    [[ "$(agent_events "${c}")" == "${before}" ]]
     return
+}
+
+# fim_event_after CONTAINER DESCRIPTION COMMAND...: the agent produced an event for the change that COMMAND makes to
+# a monitored file. The agent keeps what it knows about files in a database that it commits only when it synchronizes
+# with the manager, which a manager without an indexer never completes, so the proof is the event itself: it is the
+# only thing the agent produces after a quiet spell, and the one the manager gets.
+fim_event_after() {
+    local c="$1" description="$2" before
+    shift 2
+    wait_for 90 "the agent has no more events to send" agent_events_settled "${c}" 8 || info "the agent was still producing events"
+    before="$(agent_events "${c}")"
+    "$@"
+    if wait_for 90 "an event for ${description}" agent_events_reach "${c}" "$((before + 1))"; then
+        pass "the agent saw ${description}"
+    else
+        fail "the agent saw ${description}"
+        fim_diagnostics "${c}"
+    fi
+    return 0
 }
 
 check_equal() {
@@ -266,14 +267,5 @@ apparmor_sample() {
         sudo -n dmesg 2> /dev/null
         sudo -n journalctl -b --no-pager -q -o cat _TRANSPORT=audit _TRANSPORT=kernel 2> /dev/null
     } | grep -i apparmor | tail -n 6 | sed 's/^/    | /' || true
-    return 0
-}
-
-# manager_alert_count_for AGENT TEXT -> how many alerts of that agent contain TEXT (the manager is shared
-# by every scenario, so a count over all alerts also counts what the others caused)
-manager_alert_count_for() {
-    local agent="$1" text="$2"
-    docker exec "${MANAGER}" bash -c \
-        "grep -F -- '\"name\":\"${agent}\"' /var/ossec/logs/alerts/alerts.json | grep -cF -- '${text}' || true"
     return 0
 }

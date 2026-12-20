@@ -11,7 +11,7 @@
 
 E2E_ID="${E2E_ID:-$$}"
 E2E_NET="e2e-net-${E2E_ID}"
-MANAGER_VERSION="${MANAGER_VERSION:-4.14.11}"
+MANAGER_VERSION="${MANAGER_VERSION:-5.0.0}"
 MANAGER="e2e-manager-${E2E_ID}"
 IMAGE="${IMAGE:-ha-wazuh-agent:test}"
 
@@ -99,84 +99,213 @@ assert() {
 }
 
 # ---- Wazuh manager ---------------------------------------------------------
+#
+# A Wazuh 5 manager keeps no alerts, archives or inventory of its own: it hands what the agents send to a
+# Wazuh indexer, which these tests do not run. What the manager can say, through its API, is which agents are
+# enrolled, whether each is active and which version and system it reports. What the agent says is on the
+# agent's side: how many events it has produced (the state file), and the databases of its modules.
+
+# Where the test manager keeps the credentials of its API. They are made up for each run.
+MANAGER_API_USER="wazuh-internal-client"
+MANAGER_API_PASSWORD=""
 
 manager_ports_listening() {
-    # 1514 (remoted) and 1515 (authd) listening: 0x05EA / 0x05EB in /proc/net/tcp.
-    docker exec "${MANAGER}" bash -c "grep -qi ':05EA ' /proc/net/tcp && grep -qi ':05EB ' /proc/net/tcp"
+    # 1517 (remoted over HTTPS) and 1515 (authd) listening: 0x05ED / 0x05EB in /proc/net/tcp.
+    docker exec "${MANAGER}" bash -c "grep -qi ':05ED ' /proc/net/tcp && grep -qi ':05EB ' /proc/net/tcp"
+    return
+}
+
+# manager_api PATH [curl options...] -> the manager API's answer for PATH (JSON)
+manager_api() {
+    local path="$1"
+    shift
+    docker exec -e "API_USER=${MANAGER_API_USER}" -e "API_PASSWORD=${MANAGER_API_PASSWORD}" "${MANAGER}" bash -c '
+        url="$1"
+        shift
+        token="$(curl -sk -u "${API_USER}:${API_PASSWORD}" -X POST "https://localhost:55000/security/user/authenticate?raw=true")"
+        curl -sk -H "Authorization: Bearer ${token}" "$@" "${url}"' _ "https://localhost:55000${path}" "$@"
+    return
+}
+
+manager_api_ready() {
+    [[ "$(manager_api / | jq -r '.data.api_version // empty')" == "${MANAGER_VERSION}" ]]
+    return
+}
+
+# manager_certificates: what a Wazuh 5 manager needs before it starts, made with the manager image's own openssl.
+# It does not make any for itself, and stops without them. The agent is not given the CA: it has to cope with a
+# manager whose certificate it does not know, as one that has just been installed.
+manager_certificates() {
+    local certs="$1" authority="$2"
+    docker volume create "${certs}" > /dev/null
+    docker volume create "${authority}" > /dev/null
+    track_volume "${certs}"
+    track_volume "${authority}"
+    docker run --rm --entrypoint bash -e "MANAGER_NAME=${MANAGER}" -v "${certs}:/certs" -v "${authority}:/ca" "wazuh/wazuh-manager:${MANAGER_VERSION}" -c '
+        set -e
+        cd /ca
+        openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=e2e root" -keyout root-ca.key -out root-ca.pem 2> /dev/null
+        printf "%s\n" "basicConstraints=critical,CA:FALSE" "subjectAltName=DNS:${MANAGER_NAME},DNS:localhost,IP:127.0.0.1" \
+            "extendedKeyUsage=serverAuth,clientAuth" "keyUsage=digitalSignature,keyEncipherment" > /tmp/leaf.cnf
+        for name in remoted apid; do
+            openssl req -newkey rsa:2048 -nodes -subj "/CN=${MANAGER_NAME}" -keyout "/certs/${name}-key.pem" -out "/tmp/${name}.csr" 2> /dev/null
+            openssl x509 -req -in "/tmp/${name}.csr" -CA root-ca.pem -CAkey root-ca.key -CAcreateserial -days 2 \
+                -extfile /tmp/leaf.cnf -out "/certs/${name}.pem" 2> /dev/null
+        done
+        cp root-ca.pem /certs/root-ca.pem
+        cp root-ca.pem /certs/indexer-ca.pem
+        # The manager refuses a CA folder that does not belong to root, and certificates its own group cannot read.
+        chown -R root:wazuh-manager /certs
+        chown root:wazuh-manager root-ca.pem
+        chown root:root /ca root-ca.key root-ca.srl
+        chmod 750 /certs
+        chmod 640 /certs/* root-ca.pem
+        chmod 700 /ca
+        chmod 600 root-ca.key' > /dev/null
     return
 }
 
 manager_start() {
     docker network create "${E2E_NET}" > /dev/null 2>&1 || true
+    local certs="e2e-manager-certs-${E2E_ID}" authority="e2e-manager-ca-${E2E_ID}" suffix
+    manager_certificates "${certs}" "${authority}" || { fail "the manager's certificates were made"; return 1; }
+    # Passwords the manager accepts: letters of both cases, a digit and one of its special characters.
+    suffix="$(docker run --rm --entrypoint bash "wazuh/wazuh-manager:${MANAGER_VERSION}" -c 'openssl rand -hex 12')"
+    MANAGER_API_PASSWORD="Aa1-${suffix}"
     docker run -d --name "${MANAGER}" --hostname "${MANAGER}" --network "${E2E_NET}" \
+        -e "WAZUH_MANAGER_API_PASSWORD=Bb2-${suffix}" -e "WAZUH_MANAGER_WUI_PASSWORD=${MANAGER_API_PASSWORD}" \
+        -e "INDEXER_PASSWORD=Cc3-${suffix}" \
+        -v "${certs}:/etc/wazuh-manager/certs" -v "${authority}:/etc/wazuh-manager/ca" \
         "wazuh/wazuh-manager:${MANAGER_VERSION}" > /dev/null
     track_container "${MANAGER}"
-    wait_for 180 "manager listening on 1514 and 1515" manager_ports_listening
-    # Keep every event, not only the ones that match a rule, so tests can see them.
-    docker exec "${MANAGER}" bash -c "
-        sed -i 's#<logall_json>no</logall_json>#<logall_json>yes</logall_json>#' /var/ossec/etc/ossec.conf
-        /var/ossec/bin/wazuh-control restart > /dev/null 2>&1"
-    wait_for 120 "manager restarted" manager_ports_listening
+    wait_for 240 "manager listening on 1517 and 1515" manager_ports_listening || return 1
+    wait_for 120 "the manager's API answering" manager_api_ready || return 1
+    # Enrollment is open by default in these tests, as the app's own default asks for nothing but an address; the
+    # "password" scenario turns the password on.
+    manager_set_use_password no
     return
 }
 
-# manager_agent_line NAME -> the agent_control line for that agent
+# manager_set_use_password yes|no: the manager asks agents for the password in its authd.pass, or does not
+manager_set_use_password() {
+    local setting="$1"
+    docker exec "${MANAGER}" bash -c "
+        sed -i 's#<use_password>[a-z]*</use_password>#<use_password>${setting}</use_password>#' /etc/wazuh-manager/wazuh-manager.conf
+        grep -c '<use_password>${setting}</use_password>' /etc/wazuh-manager/wazuh-manager.conf" | grep -qx 1 || return 1
+    docker exec "${MANAGER}" /var/wazuh-manager/bin/wazuh-manager-control restart > /dev/null 2>&1
+    wait_for 240 "the manager listening again" manager_ports_listening || return 1
+    wait_for 120 "the manager's API answering again" manager_api_ready
+    return
+}
+
+# manager_agent NAME -> the manager's record of that agent, as one line of JSON (nothing if it has none)
+manager_agent() {
+    local name="$1"
+    manager_api "/agents?q=name=${name}&select=id,name,status,ip,version,os.name,group" | jq -c '.data.affected_items[0] // empty'
+    return
+}
+
+# manager_agent_line NAME -> "ID NAME STATUS" for that agent, or nothing
 manager_agent_line() {
     local name="$1"
-    docker exec "${MANAGER}" /var/ossec/bin/agent_control -l 2> /dev/null | grep "Name: ${name}," || true
-    return 0
+    manager_agent "${name}" | jq -r '"\(.id) \(.name) \(.status)"'
+    return
 }
 
 manager_agent_active() {
     local name="$1" line
     line="$(manager_agent_line "${name}")"
-    [[ "${line}" == *Active* ]]
+    [[ "${line}" == *" active" ]]
     return
 }
 
 manager_agent_id() {
     local name="$1"
-    manager_agent_line "${name}" | sed -n 's/.*ID: \([0-9]*\),.*/\1/p'
+    manager_agent_line "${name}" | cut -d' ' -f1
     return 0
 }
 
 manager_agent_count() {
-    docker exec "${MANAGER}" /var/ossec/bin/agent_control -l 2> /dev/null | grep -c 'ID: 0[0-9]*, Name: ' || true
-    return 0
-}
-
-# manager_archive_count FIXED-STRING -> number of archived events containing it
-manager_archive_count() {
-    local text="$1"
-    docker exec "${MANAGER}" bash -c "grep -cF -- '${text}' /var/ossec/logs/archives/archives.json 2> /dev/null || true"
-    return 0
-}
-
-# manager_alert_count FIXED-STRING
-manager_alert_count() {
-    local text="$1"
-    docker exec "${MANAGER}" bash -c "grep -cF -- '${text}' /var/ossec/logs/alerts/alerts.json 2> /dev/null || true"
-    return 0
-}
-
-# Predicates for wait_for (it runs a command, so these are plain functions).
-manager_has_archive() {
-    local text="$1"
-    [[ "$(manager_archive_count "${text}")" -ge 1 ]]
+    manager_api "/agents?limit=1" | jq -r '.data.total_affected_items'
     return
 }
 
-manager_has_alert_path() {
-    local path="$1"
-    [[ "$(manager_alert_count "\"path\":\"${path}\"")" -ge 1 ]]
+# manager_remove_agent ID: the manager forgets the agent (what its owner does in the dashboard)
+manager_remove_agent() {
+    local id="$1"
+    manager_api "/agents?agents_list=${id}&status=all&older_than=0s" -X DELETE > /dev/null
     return
 }
 
-# manager_has_alert_rule FIXED-STRING RULE-ID: an alert mentioning the string, raised by that rule
-manager_has_alert_rule() {
-    local text="$1" rule="$2"
-    docker exec "${MANAGER}" bash -c \
-        "grep -F -- '${text}' /var/ossec/logs/alerts/alerts.json | grep -qF '\"id\":\"${rule}\"'"
+# manager_item NAME JQ-FILTER -> JQ-FILTER applied to the manager's record of the agent
+manager_item() {
+    local name="$1" filter="$2"
+    manager_agent "${name}" | jq -r "${filter}"
+    return
+}
+
+# ---- What the agent says --------------------------------------------------------
+
+# agent_state CONTAINER KEY -> one value of the agent's state file
+agent_state() {
+    local c="$1" key="$2"
+    docker exec "${c}" sed -n "s/^${key}='\(.*\)'\$/\1/p" /var/ossec/var/run/wazuh-agentd.state 2> /dev/null
+    return 0
+}
+
+# agent_events CONTAINER -> how many events the agent has produced since it started
+agent_events() {
+    local c="$1" count
+    count="$(agent_state "${c}" msg_count)"
+    echo "${count:-0}"
+    return 0
+}
+
+# agent_events_reach CONTAINER COUNT: the agent has produced at least that many events (a predicate for wait_for)
+agent_events_reach() {
+    local c="$1" want="$2"
+    [[ "$(agent_events "${c}")" -ge "${want}" ]]
+    return
+}
+
+# agent_db CONTAINER DATABASE SQL -> the rows of a query on one of the agent's databases (under /var/ossec/queue),
+# one line per row, columns joined with "|". The file is copied out first and read there: the agent has it open, and
+# what it wrote last may still be in the write-ahead log next to it, so that is copied as well.
+agent_db() {
+    local c="$1" database="$2" sql="$3" copy rc
+    copy="$(mktemp)"
+    if ! docker exec "${c}" cat "/data/ossec/queue/${database}" > "${copy}" 2> /dev/null; then
+        rm -f "${copy}"
+        return 1
+    fi
+    docker exec "${c}" cat "/data/ossec/queue/${database}-wal" > "${copy}-wal" 2> /dev/null || rm -f "${copy}-wal"
+    python3 -I -c '
+import sqlite3
+import sys
+
+connection = sqlite3.connect(sys.argv[1])
+for row in connection.execute(sys.argv[2]):
+    print("|".join("" if value is None else str(value) for value in row))
+' "${copy}" "${sql}"
+    rc=$?
+    rm -f "${copy}" "${copy}-wal" "${copy}-shm"
+    return "${rc}"
+}
+
+# fim_diagnostics CONTAINER: what the agent's file integrity database holds, for a test that did not find its file
+fim_diagnostics() {
+    local c="$1"
+    info "the agent's file integrity database:"
+    docker exec "${c}" ls -la /data/ossec/queue/fim/db 2>&1 | sed 's/^/        /' || true
+    agent_db "${c}" fim/db/fim.db "SELECT name FROM sqlite_master WHERE type = 'table'" 2>&1 | sed 's/^/        table: /' || true
+    agent_db "${c}" fim/db/fim.db "SELECT path, substr(hash_sha256, 1, 12) FROM file_entry LIMIT 15" 2>&1 | sed 's/^/        entry: /' || true
+}
+
+# agent_db_has CONTAINER DATABASE SQL: the query returns a row (a predicate for wait_for)
+agent_db_has() {
+    local rows
+    rows="$(agent_db "$@")" || return 1
+    [[ -n "${rows}" ]]
     return
 }
 

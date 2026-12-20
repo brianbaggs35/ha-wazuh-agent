@@ -68,7 +68,7 @@ jobs:
             tests/e2e/run.sh tests/e2e/lib/*.sh tests/render/*.sh tests/host/*.sh \
             wazuh_agent/rootfs/usr/local/bin/* \
             wazuh_agent/rootfs/usr/local/lib/wazuh-ha/hostns-start \
-            wazuh_agent/rootfs/usr/local/lib/wazuh-ha/restart-wazuh \
+            wazuh_agent/rootfs/usr/local/lib/wazuh-ha/wazuh-control-shim \
             scripts/*.sh scripts/ci/*.sh
           echo "::notice::Shell script lint passed."
 
@@ -261,9 +261,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The current manager, and the previous patch release: the agent may be newer than its
-        # manager by a patch, which is the common state while a manager upgrade lags behind.
-        manager: ["4.14.11", "4.14.10"]
+        # The current manager. Wazuh 5 keeps its own releases (5.x) apart from 4.x, and an agent needs a manager of
+        # the same version or newer; when 5.0.1 is out, add 5.0.0 here too: an agent may be newer by a patch
+        # than its manager, which is the common state while a manager upgrade lags behind.
+        manager: ["5.0.0"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

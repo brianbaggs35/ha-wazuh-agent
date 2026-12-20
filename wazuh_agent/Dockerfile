@@ -36,8 +36,9 @@ FROM ghcr.io/home-assistant/base-debian:trixie@sha256:a7e1db1748f4b3c2d5c01d680f
 # The agent version. Wazuh requires the MANAGER to be the same version or
 # newer than the agent, so check your manager before bumping this. The
 # scheduled "Wazuh version watch" workflow opens a PR when a newer stable
-# agent is published; the version is only ever set here.
-ARG WAZUH_VERSION=4.14.11
+# agent is published; the version is only ever set here. Wazuh 5 publishes its
+# packages in their own repository (production/5.x, below); the 4.x one stops at 4.14.11.
+ARG WAZUH_VERSION=5.0.0
 ARG WAZUH_PKG_REVISION=1
 
 # Fingerprint of the Wazuh package signing key (primary key of
@@ -79,7 +80,7 @@ RUN set -eux; \
     fi; \
     gpg --dearmor < /tmp/wazuh.key > /usr/share/keyrings/wazuh.gpg; \
     chmod 644 /usr/share/keyrings/wazuh.gpg; \
-    echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" \
+    echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/production/5.x/apt/ stable main" \
         > /etc/apt/sources.list.d/wazuh.list; \
     apt-get update; \
     apt-get install -y --no-install-recommends "wazuh-agent=${WAZUH_VERSION}-${WAZUH_PKG_REVISION}"; \
@@ -109,13 +110,14 @@ RUN chmod 0755 \
     /usr/local/bin/wazuh-ha-healthcheck \
     /usr/local/bin/wazuh-ha-ui \
     /usr/local/lib/wazuh-ha/hostns-start \
-    /usr/local/lib/wazuh-ha/restart-wazuh; \
-    # The package's restart.sh restarts through systemd when it finds one, which on Home Assistant OS
-    # means `systemctl restart wazuh-agent` on a host with no such service. This one asks the app to
-    # restart the agent, which it starts and supervises itself.
-    install -o root -g wazuh -m 0750 \
-        /usr/local/lib/wazuh-ha/restart-wazuh \
-        /var/ossec.dist/active-response/bin/restart.sh
+    /usr/local/lib/wazuh-ha/wazuh-control-shim; \
+    # Wazuh 5 reloads the agent by running bin/wazuh-control itself, which would start daemons the app does not
+    # supervise (and, on Home Assistant OS, outside the host's file system). The shim asks the app to restart
+    # the agent instead, and hands every other command to Wazuh's own script.
+    mv /var/ossec.dist/bin/wazuh-control /var/ossec.dist/bin/wazuh-control.wazuh; \
+    install -o root -g root -m 0755 \
+        /usr/local/lib/wazuh-ha/wazuh-control-shim \
+        /var/ossec.dist/bin/wazuh-control
 
 # The app's own supervisor is the entrypoint (the base image's is s6-overlay's /init). The agent is given
 # time to stop its daemons cleanly on shutdown (they flush their databases on SIGTERM); the Supervisor's

@@ -31,7 +31,7 @@ readonly RUNTIME="/run/wazuh-ha"
 readonly PUBLIC="${RUNTIME}/public"
 readonly HOST_FACTS="${RUNTIME}/host.json"
 readonly LOGS=("${OSSEC}/logs/ossec.log" "${OSSEC}/logs/active-responses.log")
-# Written by the restart.sh this app installs over Wazuh's own, when Wazuh wants the agent restarted.
+# Written by the wazuh-control shim this app installs (bin/wazuh-control), when Wazuh wants the agent reloaded.
 readonly RESTART_REQUEST="${OSSEC}/var/run/ha-restart.request"
 # In the order wazuh-control reports them, and (reversed) stops them.
 readonly DAEMONS=(wazuh-modulesd wazuh-logcollector wazuh-syscheckd wazuh-agentd wazuh-execd)

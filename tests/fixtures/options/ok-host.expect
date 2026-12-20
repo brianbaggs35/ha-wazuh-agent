@@ -2,10 +2,10 @@
 # cannot see, so Wazuh says it cannot find them. The app knows, and does not repeat the warning.
 allow: sca: WARNING: File '/mnt/data/supervisor/addon_configs/local_wazuh_agent/sca/home-assistant.yml' not found.
 allow: sca: WARNING: File '/etc/sca/host-policy.yml' not found.
-has: <server_ca_path>/mnt/data/supervisor/addon_configs/local_wazuh_agent/ca.pem</server_ca_path>
-has: <agent_certificate_path>/mnt/data/supervisor/addon_configs/local_wazuh_agent/agent.pem</agent_certificate_path>
-has: <agent_key_path>/mnt/data/supervisor/addon_configs/local_wazuh_agent/agent.key</agent_key_path>
-no: <server_ca_path>/config/
+has: <certificate_authorities>/mnt/data/supervisor/addon_configs/local_wazuh_agent/ca.pem</certificate_authorities>
+has: <certificate>/mnt/data/supervisor/addon_configs/local_wazuh_agent/agent.pem</certificate>
+has: <key>/mnt/data/supervisor/addon_configs/local_wazuh_agent/agent.key</key>
+no: <certificate_authorities>/config/
 has: <location>/mnt/data/supervisor/homeassistant/home-assistant.log</location>
 has: <location>/mnt/data/supervisor/share/myapp/*.log</location>
 has: <location>/var/log/messages</location>
@@ -41,4 +41,3 @@ has: <groups>yes</groups>
 has: <services>yes</services>
 has: <ignore>/mnt/data</ignore>
 has: <ignore>/var/lib/docker/overlay2</ignore>
-has: <label key="ha_os_version">17.0</label>

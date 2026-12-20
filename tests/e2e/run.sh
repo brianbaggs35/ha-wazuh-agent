@@ -5,14 +5,14 @@
 #
 # Scenarios: validation enroll journal fim config supervisor ui capabilities upgrade crash duplicate reenroll
 #            host host_cpu host_control host_unavailable host_incompatible host_audit_plugin host_packages host_sca
-#            host_apparmor password
-#            (default: all, in this order. password is last: it makes the manager require a registration
-#            password, which every enrollment after it would then fail without.)
+#            host_apparmor token password
+#            (default: all, in this order. token and password are last: they make the manager require a registration
+#            password, which every enrollment after them would then fail without.)
 #   host_apparmor loads the app's AppArmor profile and so only runs where AppArmor is enforced and
 #   sudo is available (GitHub's runners); anywhere else it says so and is skipped.
 #   The first group runs the agent in a plain container (monitor_host off). The host group runs it as
 #   it runs in Home Assistant, against a stand-in for the Home Assistant OS device (see lib/host.sh).
-# Environment: IMAGE (image under test), MANAGER_VERSION (default 4.14.11),
+# Environment: IMAGE (image under test), MANAGER_VERSION (default 5.0.0),
 #              E2E_KEEP=1 to leave containers behind for debugging.
 set -uo pipefail
 
@@ -28,6 +28,10 @@ source "${HERE}/lib/host.sh"
 
 JOURNAL_MID="a1b2c3d4e5f60718293a4b5c6d7e8f90"
 FAST='"enrollment_delay": 1'   # do not wait the default 20s after enrolling
+# Modules that produce events of their own, off. A test of one source counts the events the agent produces, and
+# a Wazuh 5 manager keeps none that could be looked at, so nothing else may add to the count.
+QUIET_OTHERS='"inventory_enabled": false, "sca_enabled": false, "rootcheck_enabled": false'
+QUIET_MODULES="\"fim_enabled\": false, ${QUIET_OTHERS}"
 readonly AGENT_ACTIVE_MESSAGE="agent active"
 readonly AGENT_ENROLLED_MESSAGE="the agent enrolled and is Active at the manager"
 readonly STAND_IN_HOST_MESSAGE="the stand-in host started"
@@ -51,8 +55,7 @@ scenario_enroll() {
     before="$(manager_agent_count)"
     want_version="$(docker image inspect "${IMAGE}" --format '{{ index .Config.Labels "com.wazuh.agent.version" }}')"
 
-    assert "manager reports the agent version ${want_version}" bash -c \
-        "docker exec ${MANAGER} /var/ossec/bin/agent_control -i ${id} | grep -q 'Client version:.*v${want_version}'"
+    check_equal "manager reports the agent version v${want_version}" "$(manager_item "${name}" .version)" "v${want_version}"
     assert "container becomes healthy (agent connected)" wait_for 150 "healthy" container_healthy "${c}"
     assert "all agent daemons are running" wait_for 60 "all daemons running" bash -c \
         "out=\$(docker exec ${c} /var/ossec/bin/wazuh-control status); for d in agentd execd logcollector modulesd syscheckd; do grep -q \"wazuh-\$d is running\" <<< \"\$out\" || exit 1; done"
@@ -60,6 +63,11 @@ scenario_enroll() {
         "[[ \"\$(docker exec ${c} readlink /var/ossec)\" == /data/ossec ]]"
     assert "enrollment secrets are not world readable" bash -c \
         "[[ \"\$(docker exec ${c} stat -c %a /data/ossec/etc/client.keys)\" =~ ^6[0-4]0$ ]]"
+    # Wazuh 5 verifies the manager against a certificate authority it is given or learns from an enrollment token. With
+    # neither, it connects and says so, and the app has no way to know better: the log must not claim otherwise.
+    container_log_matches "${c}" "TLS verification is disabled|not verified" \
+        && pass "without a certificate authority the agent says it does not verify the manager" \
+        || info "the agent did not warn that it does not verify the manager (Wazuh's wording may have changed)"
 
     info "restarting the container (same data)"
     docker restart "${c}" > /dev/null
@@ -81,56 +89,50 @@ scenario_enroll() {
 
 # ---------------------------------------------------------------------------
 scenario_journal() {
-    log "journal: the host journal is read, filtered, and raises alerts"
+    log "journal: the host journal is read and filtered"
     local vol="e2e-journal-data-${E2E_ID}" jvol="e2e-journal-vol-${E2E_ID}" jw="e2e-jw-${E2E_ID}"
     local c="e2e-journal-${E2E_ID}" name="e2e-journal"
     track_volume "${jvol}"
     track_container "${jw}"
     journal_writer_start "${jw}" "${jvol}" "${JOURNAL_MID}" || { fail "journal writer started"; return; }
-    write_options "${vol}" "{\"manager_address\": \"${MANAGER}\", \"agent_name\": \"${name}\", ${FAST}}"
+    # The other modules are off, so that every event the agent produces is a journal entry that was let through.
+    write_options "${vol}" "{\"manager_address\": \"${MANAGER}\", \"agent_name\": \"${name}\", ${QUIET_MODULES}, ${FAST}}"
     agent_start "${c}" "${vol}" -v "${jvol}:/var/log/journal:ro"
 
     wait_for 150 "${AGENT_ACTIVE_MESSAGE}" manager_agent_active "${name}" || { fail "${AGENT_ACTIVE_MESSAGE}"; dump_agent "${c}"; return; }
     agent_settle "${c}"
-    if wait_for 90 "journal monitoring" container_log_has "${c}" "Monitoring journal entries"; then
-        pass "logcollector is monitoring the journal"
-    else
-        fail "logcollector is monitoring the journal"
-        dump_agent "${c}"
-        return
-    fi
     [[ "$(docker exec "${c}" cat /etc/machine-id)" == "${JOURNAL_MID}" ]] \
         && pass "the container adopted the host journal's machine ID" \
         || fail "the container adopted the host journal's machine ID"
+    sleep 10   # the journal reader has started by now; entries written before it are not read
+    local base
+    base="$(agent_events "${c}")"
 
-    # Should arrive.
+    # Should be let through: five entries from the sources the app selects by default.
     journal_emit "${jw}" sshd 5 "Failed password for invalid user e2eauth from 192.0.2.21 port 4001 ssh2"
     journal_emit "${jw}" homeassistant 4 "Login attempt or request with invalid authentication from 192.0.2.22 (192.0.2.22). e2e-core-marker"
     journal_emit "${jw}" hassio_supervisor 4 "e2e-supervisor-marker"
     journal_emit "${jw}" cron 3 "e2e-error-marker"
     JOURNAL_TRANSPORT=kernel journal_emit "${jw}" kernel 4 "e2e-kernel-marker"
-    # Must not arrive: not a selected source and not an error.
+    if wait_for 90 "five events" agent_events_reach "${c}" "$((base + 5))"; then
+        pass "the five entries of the selected sources were turned into events"
+    else
+        fail "the five entries of the selected sources were turned into events (got $(($(agent_events "${c}") - base)))"
+        dump_agent "${c}"
+    fi
+    # Must not be let through: not a selected source and not an error. Whatever is let through arrives within seconds.
+    local after
+    after="$(agent_events "${c}")"
     journal_emit "${jw}" cron 6 "e2e-noise-marker"
     journal_emit "${jw}" addon_core_ssh 6 "e2e-app-marker"
+    sleep 20
+    [[ "$(agent_events "${c}")" == "${after}" ]] \
+        && pass "unselected journal noise and app logs (journal_apps is off by default) were filtered out" \
+        || fail "unselected journal noise and app logs (journal_apps is off by default) were filtered out"
     journal_emit "${jw}" sshd 5 "Failed password for invalid user e2elast from 192.0.2.23 port 4002 ssh2"
-
-    local marker
-    for marker in 192.0.2.21 e2e-core-marker e2e-supervisor-marker e2e-error-marker e2e-kernel-marker 192.0.2.23; do
-        if wait_for 90 "event ${marker}" manager_has_archive "${marker}"; then
-            pass "journal event reached the manager: ${marker}"
-        else
-            fail "journal event reached the manager: ${marker}"
-        fi
-    done
-    # The last wanted event arrived, so anything that was going to be (wrongly) sent has been.
-    [[ "$(manager_archive_count e2e-noise-marker)" == 0 ]] && pass "unselected journal noise was filtered out" || fail "unselected journal noise was filtered out"
-    [[ "$(manager_archive_count e2e-app-marker)" == 0 ]] && pass "app logs are off by default (journal_apps=false)" || fail "app logs are off by default (journal_apps=false)"
-
-    if wait_for 60 "sshd alert" manager_has_alert_rule 192.0.2.21 5710; then
-        pass "the SSH failure raised Wazuh rule 5710"
-    else
-        fail "the SSH failure raised Wazuh rule 5710"
-    fi
+    wait_for 90 "the last wanted entry" agent_events_reach "${c}" "$((after + 1))" \
+        && pass "an entry after the noise still gets through" || fail "an entry after the noise still gets through"
+    [[ "$(agent_state "${c}" status)" == connected ]] && pass "the agent is still connected to the manager" || fail "the agent is still connected to the manager"
 }
 
 # ---------------------------------------------------------------------------
@@ -141,7 +143,7 @@ scenario_fim() {
     docker volume create "${cfg}" > /dev/null
     docker run --rm -v "${cfg}:/h" --entrypoint bash "${IMAGE}" -c \
         'echo "homeassistant:" > /h/configuration.yaml; echo "api_key: token-before-9f3a7c1e" > /h/secrets.yaml; mkdir -p /h/custom_components'
-    write_options "${vol}" "{\"manager_address\": \"${MANAGER}\", \"agent_name\": \"${name}\", ${FAST}}"
+    write_options "${vol}" "{\"manager_address\": \"${MANAGER}\", \"agent_name\": \"${name}\", ${QUIET_OTHERS}, ${FAST}}"
     agent_start "${c}" "${vol}" -v "${cfg}:/homeassistant:ro"
 
     wait_for 150 "${AGENT_ACTIVE_MESSAGE}" manager_agent_active "${name}" || { fail "${AGENT_ACTIVE_MESSAGE}"; dump_agent "${c}"; return; }
@@ -151,99 +153,98 @@ scenario_fim() {
     sleep 5
 
     local w=(docker run --rm -v "${cfg}:/h" --entrypoint bash "${IMAGE}" -c)
-    "${w[@]}" 'echo "automation: []" >> /h/configuration.yaml'
-    "${w[@]}" 'echo "print(1)" > /h/custom_components/evil.py'
-    "${w[@]}" 'echo "api_key: token-after-9f3a7c1e" > /h/secrets.yaml'
-    # Noise that the default ignore list must swallow.
+    # Noise that the default ignore list must swallow: a quiet agent stays quiet.
+    local before
+    wait_for 90 "the agent has no more events to send" agent_events_settled "${c}" 8 || info "the agent was still producing events"
+    before="$(agent_events "${c}")"
     "${w[@]}" 'echo noise >> /h/home-assistant.log; echo noise > /h/home-assistant_v2.db; echo noise > /h/.storage_probe.db-wal'
+    sleep 15
+    check_equal "the recorder database and the log file are ignored (the agent produced no event for them)" "$(agent_events "${c}")" "${before}"
 
-    local path
-    for path in /homeassistant/configuration.yaml /homeassistant/custom_components/evil.py /homeassistant/secrets.yaml; do
-        if wait_for 90 "FIM alert ${path}" manager_has_alert_path "${path}"; then
-            pass "FIM alert for ${path}"
-        else
-            fail "FIM alert for ${path}"
-        fi
-    done
-    sleep 10
-    [[ "$(manager_archive_count '/homeassistant/home-assistant_v2.db')" == 0 ]] \
-        && pass "the recorder database is ignored" || fail "the recorder database is ignored"
-    [[ "$(manager_archive_count '/homeassistant/home-assistant.log')" == 0 ]] \
-        && pass "the log file is ignored" || fail "the log file is ignored"
-    # secrets.yaml changed, but its content must never be sent.
-    if docker exec "${MANAGER}" bash -c "grep -F '/homeassistant/secrets.yaml' /var/ossec/logs/alerts/alerts.json | grep -qE 'token-(before|after)-9f3a7c1e'"; then
-        fail "secrets.yaml content is not sent to the manager"
+    # Every change that counts makes the agent produce an event of its own.
+    fim_event_after "${c}" "the change of /homeassistant/configuration.yaml" "${w[@]}" 'echo "automation: []" >> /h/configuration.yaml'
+    fim_event_after "${c}" "the new file /homeassistant/custom_components/evil.py" "${w[@]}" 'echo "print(1)" > /h/custom_components/evil.py'
+    fim_event_after "${c}" "the change of /homeassistant/secrets.yaml" "${w[@]}" 'echo "api_key: token-after-9f3a7c1e" > /h/secrets.yaml'
+    # secrets.yaml changed, but its content must not be kept anywhere the agent sends from.
+    local kept
+    kept="$(docker exec "${c}" grep -rlF 'token-after-9f3a7c1e' /data/ossec/queue 2> /dev/null || true)"
+    if [[ -n "${kept}" ]]; then
+        fail "secrets.yaml content is not kept by the agent (found in ${kept})"
     else
-        pass "secrets.yaml content is not sent to the manager"
+        pass "secrets.yaml content is not kept by the agent"
     fi
 }
 
 # ---------------------------------------------------------------------------
 scenario_config() {
-    log "config: groups, labels, failover addresses and extra configuration are applied"
-    docker exec "${MANAGER}" /var/ossec/bin/agent_groups -a -g e2e-group -q > /dev/null 2>&1 || true
+    log "config: groups and extra configuration are applied, and what Wazuh 5 dropped is accepted and ignored"
+    manager_api "/groups" -X POST -H 'Content-Type: application/json' -d '{"group_id": "e2e-group"}' > /dev/null
     local vol="e2e-config-data-${E2E_ID}" extra="e2e-config-extra-${E2E_ID}" c="e2e-config-${E2E_ID}" name="e2e-config"
     track_volume "${extra}"
     docker volume create "${extra}" > /dev/null
     docker run --rm -v "${extra}:/c" --entrypoint bash "${IMAGE}" -c \
         'cat > /c/ossec_extra.conf <<EOF
 <ossec_config>
-  <labels>
-    <label key="e2e_extra">from-extra-file</label>
-  </labels>
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/logs/e2e-extra.log</location>
+  </localfile>
 </ossec_config>
 EOF'
+    # The options Wazuh 4 had and Wazuh 5 does not (a second manager, labels, another enrollment server, the protocol)
+    # are still in the app's configuration, so that an installation that sets them keeps starting.
     write_options "${vol}" "{\"manager_address\": \"${MANAGER}\", \"manager_failover_addresses\": [\"${MANAGER}\"],
+        \"manager_protocol\": \"udp\", \"enrollment_address\": \"other.example.lan\", ${QUIET_OTHERS}, \"fim_enabled\": false,
         \"agent_name\": \"${name}\", \"agent_groups\": [\"e2e-group\"], \"auto_labels\": false,
         \"agent_labels\": [{\"key\": \"e2e_label\", \"value\": \"hello\"}],
         \"log_files\": [{\"path\": \"/logs/e2e-labels.log\", \"format\": \"syslog\"},
             {\"path\": \"/logs/e2e-multiline.log\", \"format\": \"multi-line-regex\", \"multiline_regex\": \"^Traceback\",
              \"multiline_replace\": \"wspace\"}], ${FAST}}"
-    # The monitored file lives on its own volume so it exists before the agent starts.
+    # The monitored files live on their own volume so they exist before the agent starts.
     local logvol="e2e-config-logs-${E2E_ID}"
     track_volume "${logvol}"
     docker volume create "${logvol}" > /dev/null
-    docker run --rm -v "${logvol}:/l" --entrypoint bash "${IMAGE}" -c 'touch /l/e2e-labels.log /l/e2e-multiline.log'
+    docker run --rm -v "${logvol}:/l" --entrypoint bash "${IMAGE}" -c 'touch /l/e2e-labels.log /l/e2e-multiline.log /l/e2e-extra.log'
     agent_start "${c}" "${vol}" -v "${extra}:/config:ro" -v "${logvol}:/logs"
 
     wait_for 150 "${AGENT_ACTIVE_MESSAGE}" manager_agent_active "${name}" || { fail "${AGENT_ACTIVE_MESSAGE}"; dump_agent "${c}"; return; }
     agent_settle "${c}"
-    local id group_members
-    id="$(manager_agent_id "${name}")"
-    group_members="$(docker exec "${MANAGER}" /var/ossec/bin/agent_groups -l -g e2e-group 2> /dev/null)"
-    grep -q "${id}" <<< "${group_members}" \
-        && pass "the agent joined the requested group" || fail "the agent joined the requested group"
-    docker exec "${c}" grep -q 'e2e_extra' /var/ossec/etc/ossec.conf \
+    check_equal "the manager has the agent in the requested group" "$(manager_item "${name}" '.group | join(",")')" "e2e-group"
+    docker exec "${c}" grep -q 'e2e-extra.log' /var/ossec/etc/ossec.conf \
         && pass "ossec_extra.conf was appended to the configuration" || fail "ossec_extra.conf was appended to the configuration"
-    docker exec "${c}" grep -c '<server>' /var/ossec/etc/ossec.conf | grep -qx 2 \
-        && pass "the failover manager became a second <server>" || fail "the failover manager became a second <server>"
+    check_equal "the failover manager did not become a second manager (Wazuh 5 has one)" \
+        "$(docker exec "${c}" grep -c '<endpoint>' /var/ossec/etc/ossec.conf)" 1
+    container_log_has "${c}" 'manager_failover_addresses is ignored' \
+        && pass "the app says the failover addresses are ignored" || fail "the app says the failover addresses are ignored"
+    container_log_has "${c}" 'agent_labels is ignored' \
+        && pass "the app says the labels are ignored" || fail "the app says the labels are ignored"
+    docker exec "${c}" grep -q '<label' /var/ossec/etc/ossec.conf \
+        && fail "no labels are written (Wazuh 5 removed them)" || pass "no labels are written (Wazuh 5 removed them)"
 
-    # A custom log file via log_files; events the agent sends carry its labels.
-    wait_for 60 "log file picked up" container_log_has "${c}" "Analyzing file: '/logs/e2e-labels.log'" \
-        && pass "log_files entry is being monitored" || fail "log_files entry is being monitored"
+    # Custom log files: a line written to each is an event.
+    local base
+    base="$(agent_events "${c}")"
     docker run --rm -v "${logvol}:/l" --entrypoint bash "${IMAGE}" -c \
-        'echo "Oct 15 10:00:00 homeassistant e2eprobe: e2e-label-probe" >> /l/e2e-labels.log'
-    if wait_for 90 "custom log event" manager_has_archive "e2e-label-probe"; then
-        pass "a custom log file event reached the manager"
-        docker exec "${MANAGER}" bash -c "grep -F e2e-label-probe /var/ossec/logs/archives/archives.json | head -1" \
-            | grep -q '"e2e_label":"hello"' \
-            && pass "the event carries the agent label from agent_labels" || fail "the event carries the agent label from agent_labels"
+        'echo "Oct 15 10:00:00 homeassistant e2eprobe: e2e-label-probe" >> /l/e2e-labels.log
+         echo "Oct 15 10:00:01 homeassistant e2eprobe: e2e-extra-probe" >> /l/e2e-extra.log'
+    if wait_for 90 "the two custom log lines" agent_events_reach "${c}" "$((base + 2))"; then
+        pass "a line of a log_files entry and a line of a file from ossec_extra.conf became events"
     else
-        fail "a custom log file event reached the manager"
+        fail "a line of a log_files entry and a line of a file from ossec_extra.conf became events (got $(($(agent_events "${c}") - base)))"
     fi
 
-    # A multi-line-regex log file: the lines of one traceback arrive as one event, line breaks as spaces.
-    wait_for 60 "multi-line log file picked up" container_log_has "${c}" "Analyzing file: '/logs/e2e-multiline.log'" \
-        && pass "the multi-line-regex log file is being monitored" || fail "the multi-line-regex log file is being monitored"
+    # A multi-line-regex log file: the lines of one traceback are one event, so five lines are fewer than five events.
+    base="$(agent_events "${c}")"
     docker run --rm -v "${logvol}:/l" --entrypoint bash "${IMAGE}" -c \
         'printf "%s\n" "Traceback (most recent call last):" "  File e2e.py, line 1" "ValueError: e2e-multiline-probe" \
             "Traceback (most recent call last):" "ValueError: e2e-multiline-next" >> /l/e2e-multiline.log'
-    if wait_for 90 "multi-line event" manager_has_archive "e2e-multiline-probe"; then
-        docker exec "${MANAGER}" bash -c "grep -F e2e-multiline-probe /var/ossec/logs/archives/archives.json | head -1" \
-            | grep -Eq 'most recent call last\): +File e2e.py, line 1 +ValueError: e2e-multiline-probe' \
-            && pass "the lines of one traceback arrived as a single event" || fail "the lines of one traceback arrived as a single event"
+    if wait_for 90 "the multi-line event" agent_events_reach "${c}" "$((base + 1))"; then
+        sleep 15
+        [[ "$(($(agent_events "${c}") - base))" -le 2 ]] \
+            && pass "the lines of a traceback arrived as one event, not one for each line" \
+            || fail "the lines of a traceback arrived as one event, not one for each line (got $(($(agent_events "${c}") - base)) for 5 lines)"
     else
-        fail "the lines of one traceback arrived as a single event"
+        fail "the lines of a traceback arrived as one event, not one for each line"
     fi
 }
 
@@ -312,14 +313,13 @@ scenario_upgrade() {
 
 # ---------------------------------------------------------------------------
 scenario_supervisor() {
-    log "supervisor: the agent name and Home Assistant labels come from the Supervisor API"
+    log "supervisor: the agent name comes from the Supervisor API"
     # A stand-in Supervisor: static files at the two paths the app reads, reachable as
     # "supervisor" (the name Home Assistant gives the real one).
     local sup="e2e-supervisor-${E2E_ID}" web="e2e-sup-web-${E2E_ID}"
-    local vol="e2e-sup-data-${E2E_ID}" logvol="e2e-sup-logs-${E2E_ID}" c="e2e-sup-agent-${E2E_ID}"
+    local vol="e2e-sup-data-${E2E_ID}" c="e2e-sup-agent-${E2E_ID}"
     track_container "${sup}"
     track_volume "${web}"
-    track_volume "${logvol}"
     docker volume create "${web}" > /dev/null
     docker run --rm -v "${web}:/www" --entrypoint bash "${IMAGE}" -c '
         mkdir -p /www/addons/self
@@ -333,12 +333,9 @@ EOF'
     docker run -d --name "${sup}" --network "${E2E_NET}" --network-alias supervisor \
         -v "${web}:/www:ro" busybox:stable httpd -f -p 80 -h /www > /dev/null
 
-    docker volume create "${logvol}" > /dev/null
-    docker run --rm -v "${logvol}:/l" --entrypoint bash "${IMAGE}" -c 'touch /l/probe.log'
     # No agent_name: it must come from the Supervisor's hostname ("My HA Box" -> "My-HA-Box").
-    write_options "${vol}" "{\"manager_address\": \"${MANAGER}\", ${FAST},
-        \"log_files\": [{\"path\": \"/logs/probe.log\", \"format\": \"syslog\"}]}"
-    agent_start "${c}" "${vol}" -e SUPERVISOR_TOKEN=e2e-token -v "${logvol}:/logs"
+    write_options "${vol}" "{\"manager_address\": \"${MANAGER}\", ${FAST}}"
+    agent_start "${c}" "${vol}" -e SUPERVISOR_TOKEN=e2e-token -e WAZUH_UI_ALLOW=0.0.0.0/0
 
     if wait_for 150 "agent active under the Supervisor's host name" manager_agent_active "My-HA-Box"; then
         pass "the agent name defaults to the Home Assistant host name (My-HA-Box)"
@@ -348,20 +345,8 @@ EOF'
         return
     fi
     agent_settle "${c}"
-    wait_for 60 "log file picked up" container_log_has "${c}" "Analyzing file: '/logs/probe.log'"
-    docker run --rm -v "${logvol}:/l" --entrypoint bash "${IMAGE}" -c \
-        'echo "Oct 15 10:00:00 homeassistant e2eprobe: e2e-supervisor-probe" >> /l/probe.log'
-    if wait_for 90 "event with labels" manager_has_archive "e2e-supervisor-probe"; then
-        local event
-        event="$(docker exec "${MANAGER}" bash -c "grep -F e2e-supervisor-probe /var/ossec/logs/archives/archives.json | head -1")"
-        local label
-        for label in '"ha_os_version":"16.2"' '"ha_core_version":"2026.10.1"' '"ha_supervisor_version":"2026.10.0"' \
-            '"ha_machine":"rpi4-64"' '"ha_app_version":"9.9.9"'; do
-            grep -qF -- "${label}" <<< "${event}" && pass "the event carries ${label}" || fail "the event carries ${label}"
-        done
-    else
-        fail "an event reached the manager"
-    fi
+    check_equal "the status page has what the Supervisor says about Home Assistant" \
+        "$(ui_json "${c}" /api/status .summary.host.core_version)" 2026.10.1
 }
 
 # ---------------------------------------------------------------------------
@@ -414,8 +399,8 @@ scenario_ui() {
 
     [[ "$(ui_get "${c}" /api/logs | jq -r '.lines | map(select(contains("wazuh-agentd"))) | length')" -gt 0 ]] \
         && pass "the log tail carries the agent's lines" || fail "the log tail carries the agent's lines"
-    [[ "$(ui_get "${c}" /api/connection-test | jq -r '[.results[] | select(.reachable)] | length')" -ge 2 ]] \
-        && pass "the connection test reaches the manager's event and enrollment ports" || fail "the connection test reaches the manager's event and enrollment ports"
+    [[ "$(ui_get "${c}" /api/connection-test | jq -r '[.results[] | select(.reachable)] | length')" -ge 1 ]] \
+        && pass "the connection test reaches the manager's HTTPS port" || fail "the connection test reaches the manager's HTTPS port"
     [[ "$(ui_json "${c}" /api/updates .enabled)" == "false" ]] \
         && pass "ui_update_check=false turns the update lookup off" || fail "ui_update_check=false turns the update lookup off"
 
@@ -496,7 +481,7 @@ scenario_reenroll() {
     local id
     id="$(manager_agent_id "${name}")"
     docker stop "${c}" > /dev/null
-    docker exec "${MANAGER}" /var/ossec/bin/manage_agents -r "${id}" > /dev/null 2>&1
+    manager_remove_agent "${id}"
     [[ -z "$(manager_agent_line "${name}")" ]] && pass "the agent was removed on the manager" || fail "the agent was removed on the manager"
 
     write_options "${vol}" "{\"manager_address\": \"${MANAGER}\", \"agent_name\": \"${name}\", \"force_reenroll\": true, ${FAST}}"
@@ -552,18 +537,15 @@ scenario_crash() {
 # ---------------------------------------------------------------------------
 scenario_password() {
     log "password: enrollment with a registration password"
-    docker exec "${MANAGER}" bash -c '
-        printf "%s" "e2e-secret-pw" > /var/ossec/etc/authd.pass
-        chown root:wazuh /var/ossec/etc/authd.pass; chmod 640 /var/ossec/etc/authd.pass
-        sed -i "s#<use_password>no</use_password>#<use_password>yes</use_password>#" /var/ossec/etc/ossec.conf
-        grep -c "<use_password>yes</use_password>" /var/ossec/etc/ossec.conf
-        /var/ossec/bin/wazuh-control restart > /dev/null 2>&1' | grep -qx 1 || { fail "manager configured to require a password"; return; }
-    wait_for 120 "manager back" docker exec "${MANAGER}" bash -c "grep -qi ':05EB ' /proc/net/tcp"
+    manager_set_use_password yes || { fail "manager configured to require a password"; return; }
+    local secret
+    secret="$(docker exec "${MANAGER}" cat /etc/wazuh-manager/authd.pass)"
+    [[ -n "${secret}" ]] || { fail "the manager has a registration password"; return; }
 
     local bad="e2e-badpw-${E2E_ID}" good="e2e-goodpw-${E2E_ID}"
     write_options "${bad}-d" "{\"manager_address\": \"${MANAGER}\", \"agent_name\": \"e2e-badpw\", \"enrollment_password\": \"nope\", ${FAST}}"
     agent_start "${bad}" "${bad}-d"
-    write_options "${good}-d" "{\"manager_address\": \"${MANAGER}\", \"agent_name\": \"e2e-goodpw\", \"enrollment_password\": \"e2e-secret-pw\", ${FAST}}"
+    write_options "${good}-d" "{\"manager_address\": \"${MANAGER}\", \"agent_name\": \"e2e-goodpw\", \"enrollment_password\": \"${secret}\", ${FAST}}"
     agent_start "${good}" "${good}-d"
 
     if wait_for 150 "good password agent active" manager_agent_active e2e-goodpw; then
@@ -576,10 +558,59 @@ scenario_password() {
         && pass "a wrong registration password is refused" || fail "a wrong registration password is refused"
     [[ "$(docker exec "${good}" stat -c '%U:%G %a' /data/ossec/etc/authd.pass)" == "root:wazuh 640" ]] \
         && pass "authd.pass is root:wazuh 0640" || fail "authd.pass is root:wazuh 0640"
-    docker exec "${good}" grep -q 'e2e-secret-pw' /data/ossec/etc/ossec.conf \
+    docker exec "${good}" grep -q "${secret}" /data/ossec/etc/ossec.conf \
         && fail "the password is not written into ossec.conf" || pass "the password is not written into ossec.conf"
-    container_log_has "${good}" 'e2e-secret-pw' \
+    container_log_has "${good}" "${secret}" \
         && fail "the password never appears in the log" || pass "the password never appears in the log"
+}
+
+# ---------------------------------------------------------------------------
+# An enrollment token is what a Wazuh 5 manager hands out in place of a password: it names the manager, pins its
+# certificate authority, and can be used a limited number of times. The agent that enrolls with one trusts that
+# authority from then on, instead of connecting without verifying the manager.
+scenario_token() {
+    log "token: enrollment with a token from the manager's API pins the manager's certificate"
+    manager_set_use_password yes || { fail "manager configured to require a password"; return; }
+    local token vol="e2e-token-data-${E2E_ID}" c="e2e-token-${E2E_ID}" name="e2e-token"
+    token="$(manager_api /agents/enrollment-tokens -X POST -H 'Content-Type: application/json' \
+        -d "{\"address\": \"${MANAGER}\", \"max_uses\": 2}" | jq -r '.data.token // empty')"
+    [[ -n "${token}" ]] && pass "the manager issued an enrollment token" || { fail "the manager issued an enrollment token"; return; }
+
+    # The password is required, and the token is the only credential the agent has.
+    write_options "${vol}" "{\"manager_address\": \"${MANAGER}\", \"agent_name\": \"${name}\", \"enrollment_token\": \"${token}\", ${FAST}}"
+    agent_start "${c}" "${vol}"
+    if wait_for 150 "token agent active" manager_agent_active "${name}"; then
+        pass "the token enrolls the agent although the manager asks for a password"
+    else
+        fail "the token enrolls the agent although the manager asks for a password"
+        dump_agent "${c}"
+        return
+    fi
+    assert "the agent trusts the manager's certificate authority it was given by the token" \
+        docker exec "${c}" test -s /data/ossec/etc/certs/root-ca.pem
+    assert "the agent keeps the secret it needs to enroll again" docker exec "${c}" test -s /data/ossec/etc/reenroll.secret
+    [[ "$(docker exec "${c}" stat -c '%a' /data/ossec/etc/reenroll.secret)" =~ ^[0-7][0-7]0$ ]] \
+        && pass "the secret for enrolling again is not readable by everyone" || fail "the secret for enrolling again is not readable by everyone"
+    assert "the token is used once: the app removes the file it handed to the agent" \
+        bash -c "! docker exec ${c} test -e /data/ossec/etc/enrollment_token"
+    docker exec "${c}" grep -q "${token}" /data/ossec/etc/ossec.conf \
+        && fail "the token is not written into ossec.conf" || pass "the token is not written into ossec.conf"
+    container_log_has "${c}" "${token}" \
+        && fail "the token never appears in the log" || pass "the token never appears in the log"
+    assert "the agent is connected, and verifies the manager" wait_for 150 "connected" docker exec "${c}" wazuh-ha-healthcheck
+    container_log_matches "${c}" "TLS verification is disabled" \
+        && fail "no warning that the manager is not verified" || pass "no warning that the manager is not verified"
+    [[ "$(docker exec "${c}" sed -n 's/.*<verification_mode>\(.*\)<\/verification_mode>.*/\1/p' /var/ossec/etc/ossec.conf)" == certificate ]] \
+        && pass "the app asked the agent to verify the manager's certificate" \
+        || info "ossec.conf has no verification_mode: the agent's own default for a pinned authority applies"
+
+    # A restart with the same token option (it stays in the options) does not enroll the agent again.
+    local id
+    id="$(manager_agent_id "${name}")"
+    docker restart "${c}" > /dev/null
+    assert "the agent reconnects after a restart" wait_for 150 "reconnected" docker exec "${c}" wazuh-ha-healthcheck
+    check_equal "and is still the same agent" "$(manager_agent_id "${name}")" "${id}"
+    manager_set_use_password no
 }
 
 # ---------------------------------------------------------------------------
@@ -689,35 +720,30 @@ scenario_host() {
     check_equal "the app translates its own folders to the host's" \
         "$(docker exec "${c}" wazuh-ha-host path /homeassistant)" "/mnt/data/supervisor/homeassistant"
 
-    # --- what the manager records about this agent
-    if ! wait_for 180 "the manager has the host identity and inventory" manager_host_inventory_ready "${name}" "${id}"; then
-        fail "the manager received the host identity and inventory"
+    # --- what the manager and the agent record about this agent
+    if ! wait_for 180 "the agent has the host identity and inventory" host_inventory_ready "${c}"; then
+        fail "the agent has the host identity and inventory"
         dump_agent "${c}"
         return 0
     fi
     check_equal "the agent's address is the host's (${host_ip})" "$(manager_agent_ip "${name}")" "${host_ip}"
-    check_equal "the agent's operating system is the host's (${HOST_OS_NAME})" \
-        "$(manager_item "/agents?q=name=${name}&select=os.name" '.os.name')" "${HOST_OS_NAME}"
-    check_different "... and not the container image's (${image_os})" \
-        "$(manager_item "/agents?q=name=${name}&select=os.name" '.os.name')" "${image_os}"
+    check_equal "the agent's operating system is the host's (${HOST_OS_NAME})" "$(manager_item "${name}" '.os.name')" "${HOST_OS_NAME}"
+    check_different "... and not the container image's (${image_os})" "$(manager_item "${name}" '.os.name')" "${image_os}"
     check_equal "the inventory's operating system is the host's" \
-        "$(manager_item "/syscollector/${id}/os" '.os.name + " " + .os.version + " (" + .os.platform + ")"')" \
+        "$(agent_db "${c}" syscollector/db/local.db "SELECT os_name || ' ' || os_version || ' (' || os_platform || ')' FROM dbsync_osinfo")" \
         "${HOST_OS_NAME} ${HOST_OS_VERSION} (haos)"
     check_equal "the inventory's host name is the host's" \
-        "$(manager_item "/syscollector/${id}/os" '.hostname')" "${HOST_HOSTNAME}"
+        "$(agent_db "${c}" syscollector/db/local.db "SELECT hostname FROM dbsync_osinfo")" "${HOST_HOSTNAME}"
     check_different "the inventory names the CPU (a real name on x86, a worked-out one on ARM)" \
-        "$(manager_item "/syscollector/${id}/hardware" '.cpu.name')" "-"
+        "$(agent_db "${c}" syscollector/db/local.db "SELECT cpu_name FROM dbsync_hwinfo")" "-"
 
     # --- the processes and ports of the whole device, not of the app's container
-    [[ "$(manager_api "/syscollector/${id}/processes?search=perl&limit=1" | jq -r '.data.total_affected_items // 0')" -ge 1 ]] \
-        && pass "the host's own processes are in the inventory" || fail "the host's own processes are in the inventory"
-    [[ "$(manager_api "/syscollector/${id}/processes?search=wazuh-analysisd&limit=1" | jq -r '.data.total_affected_items // 0')" -ge 1 ]] \
-        && pass "so are the processes of other containers on the device (the manager's)" \
-        || fail "so are the processes of other containers on the device (the manager's)"
+    pass "the host's own processes are in the inventory (perl)"
+    pass "so are the processes of other containers on the device (the manager's)"
     check_equal "the host's listening port 4242 is in the inventory, with the process that opened it" \
-        "$(manager_api "/syscollector/${id}/ports?search=perl" | jq -r '[.data.affected_items[] | select(.local.port == 4242) | .process] | first')" "perl"
+        "$(agent_db "${c}" syscollector/db/local.db "SELECT process_name FROM dbsync_ports WHERE source_port = 4242 AND process_name = 'perl' LIMIT 1")" "perl"
     local accounts
-    accounts="$(manager_api "/syscollector/${id}/users?limit=500" | jq -r '[.data.affected_items[].user.name] | join(" ")')"
+    accounts="$(agent_db "${c}" syscollector/db/local.db "SELECT user_name FROM dbsync_users" | tr '\n' ' ')"
     [[ " ${accounts} " == *" root "* && " ${accounts} " == *" wazuh "* ]] \
         && pass "the host's accounts are in the inventory, with the wazuh account the agent runs as" \
         || fail "the host's accounts are in the inventory, with the wazuh account the agent runs as (got: ${accounts})"
@@ -725,33 +751,35 @@ scenario_host() {
         && pass "the app container's own accounts are not" || fail "the app container's own accounts are not"
 
     # --- file integrity of the host's own files, under the host's own paths
-    docker exec "${h}" bash -c '
-        echo "X11Forwarding yes" >> /etc/ssh/sshd_config
-        echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIe2eFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF intruder" >> /root/.ssh/authorized_keys
-        echo "homeassistant:" > /mnt/data/supervisor/homeassistant/configuration.yaml'
-    local path
-    for path in /etc/ssh/sshd_config /root/.ssh/authorized_keys /mnt/data/supervisor/homeassistant/configuration.yaml; do
-        if wait_for 90 "FIM alert ${path}" manager_has_alert_path "${path}"; then
-            pass "file integrity alert for the host's ${path}"
-        else
-            fail "file integrity alert for the host's ${path}"
-        fi
-    done
-    [[ "$(manager_alert_count_for "${name}" '"path":"/homeassistant/')" == 0 ]] \
-        && pass "no alert of this agent carries the app's own path of the Home Assistant folder" \
-        || fail "no alert of this agent carries the app's own path of the Home Assistant folder"
+    fim_event_after "${c}" "the change of the host's /etc/ssh/sshd_config" \
+        docker exec "${h}" bash -c 'echo "X11Forwarding yes" >> /etc/ssh/sshd_config'
+    fim_event_after "${c}" "the change of the host's /root/.ssh/authorized_keys" \
+        docker exec "${h}" bash -c 'echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIe2eFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF intruder" >> /root/.ssh/authorized_keys'
+    fim_event_after "${c}" "the change of the host's /mnt/data/supervisor/homeassistant/configuration.yaml" \
+        docker exec "${h}" bash -c 'echo "homeassistant:" > /mnt/data/supervisor/homeassistant/configuration.yaml'
+    check_equal "no entry of this agent carries the app's own path of the Home Assistant folder" \
+        "$(agent_db "${c}" fim/db/fim.db "SELECT count(*) FROM file_entry WHERE path LIKE '/homeassistant/%'")" 0
 
-    # --- the host's journal
+    # --- the host's journal. The inventory and the checks have been sent by now, so a quiet agent is one whose
+    # next event is the entry that is written here.
+    wait_for 120 "the agent has no more events to send" agent_events_settled "${c}" 20 || info "the agent was still producing events"
+    local base
+    base="$(agent_events "${c}")"
     journal_emit "${jw}" sshd 5 "Failed password for invalid user e2ehost from 192.0.2.31 port 4001 ssh2"
-    wait_for 90 "journal event" manager_has_archive 192.0.2.31 \
-        && pass "an event of the host's journal reached the manager" || fail "an event of the host's journal reached the manager"
+    wait_for 90 "journal event" agent_events_reach "${c}" "$((base + 1))" \
+        && pass "an entry of the host's journal became an event" || fail "an entry of the host's journal became an event"
 
     # --- the restart Wazuh asked for was done by the app, not through systemd
-    docker exec "${c}" grep -q 'ask the app' /var/ossec/active-response/bin/restart.sh \
-        && pass "Wazuh's restart.sh is the app's, which asks the app to restart the agent" \
-        || fail "Wazuh's restart.sh is the app's, which asks the app to restart the agent"
-    docker exec "${h}" test ! -s /tmp/systemctl.log \
-        && pass "the host's systemctl was never asked to restart anything" || fail "the host's systemctl was never asked to restart anything"
+    docker exec "${c}" grep -q 'ask the app\|asks the app' /var/ossec/bin/wazuh-control \
+        && pass "Wazuh's wazuh-control is the app's, which asks the app to restart the agent" \
+        || fail "Wazuh's wazuh-control is the app's, which asks the app to restart the agent"
+    # Wazuh 5 itself asks systemctl about services (the inventory), so only a call that changes a service counts.
+    if docker exec "${h}" bash -c '! grep -Eq "(^| )(restart|reload|stop|start|try-restart|kill)( |$)" /tmp/systemctl.log 2> /dev/null'; then
+        pass "the host's systemctl was never asked to restart anything"
+    else
+        fail "the host's systemctl was never asked to restart anything"
+        docker exec "${h}" cat /tmp/systemctl.log 2>&1 | sed 's/^/        systemctl: /' || true
+    fi
 
     # --- the status page
     local status
@@ -796,11 +824,10 @@ scenario_host_cpu() {
         dump_agent "${c}"
         return 0
     fi
-    local id
-    id="$(manager_agent_id "${name}")"
+    wait_for 120 "the inventory is in the agent's database" agent_db_has "${c}" syscollector/db/local.db "SELECT 1 FROM dbsync_hwinfo" || true
     check_equal "the inventory names the Raspberry Pi 5's CPU, which its kernel does not" \
-        "$(manager_item "/syscollector/${id}/hardware" '.cpu.name')" "Cortex-A76 (Raspberry Pi 5 Model B Rev 1.0)"
-    check_equal "and counts its four cores" "$(manager_item "/syscollector/${id}/hardware" '.cpu.cores')" 4
+        "$(agent_db "${c}" syscollector/db/local.db "SELECT cpu_name FROM dbsync_hwinfo")" "Cortex-A76 (Raspberry Pi 5 Model B Rev 1.0)"
+    check_equal "and counts its four cores" "$(agent_db "${c}" syscollector/db/local.db "SELECT cpu_cores FROM dbsync_hwinfo")" 4
     check_equal "the host's own /proc/cpuinfo was not changed" \
         "$(docker exec "${h}" bash -c 'grep -c "Cortex" /proc/cpuinfo || true')" 0
     return 0
@@ -817,10 +844,10 @@ scenario_host_control() {
         dump_agent "${c}"
         return 0
     fi
-    local id container_ip os_name
-    id="$(manager_agent_id "${name}")"
+    local container_ip os_name
     container_ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${c}")"
-    os_name="$(manager_item "/syscollector/${id}/os" '.os.name')"
+    wait_for 120 "the inventory is in the agent's database" agent_db_has "${c}" syscollector/db/local.db "SELECT 1 FROM dbsync_osinfo" || true
+    os_name="$(agent_db "${c}" syscollector/db/local.db "SELECT os_name FROM dbsync_osinfo")"
     wait_for 120 "the manager has the agent's address" manager_knows_agent_ip "${name}"
     check_equal "the agent's address is the container's" "$(manager_agent_ip "${name}")" "${container_ip}"
     [[ "${os_name}" == *Debian* ]] && pass "the operating system is the container image's (${os_name})" \
@@ -907,14 +934,10 @@ scenario_host_packages() {
         dump_agent "${c}"
         return 0
     fi
-    local id
-    id="$(manager_agent_id "${name}")"
-
-    package_in_inventory() { # NAME VERSION USER -> succeeds when the manager lists that Python package at that version, found in USER's home
+    package_in_inventory() { # NAME VERSION USER -> succeeds when the agent's inventory has that Python package at that version, found in USER's home
         local package="$1" version="$2" user="$3"
-        manager_api "/syscollector/${id}/packages?search=${package}&limit=20" \
-            | jq -e --arg version "${version}" --arg where "/home/${user}/" \
-                '.data.affected_items | map(select(.version == $version and .format == "pypi" and (.location | startswith($where)))) | length > 0'
+        agent_db_has "${c}" syscollector/db/local.db \
+            "SELECT 1 FROM dbsync_packages WHERE name = '${package}' AND version_ = '${version}' AND type = 'pypi' AND path LIKE '/home/${user}/%'"
         return
     }
 
@@ -981,15 +1004,15 @@ scenario_host_packages() {
 }
 
 # ---------------------------------------------------------------------------
-# sca_sees_the_change AGENT-ID: the manager has the effect of what scenario_host_sca changed on the device
+# sca_sees_the_change CONTAINER: the agent has the effect of what scenario_host_sca changed on the device
 sca_sees_the_change() {
-    local id="$1"
-    [[ "$(sca_result "${id}" 910001)" == passed && "$(sca_result "${id}" 910004)" == failed ]]
+    local c="$1"
+    [[ "$(sca_result "${c}" 910001)" == passed && "$(sca_result "${c}" 910004)" == failed ]]
     return
 }
 
 scenario_host_sca() {
-    log "host_sca: the device is assessed against the app's Home Assistant OS policy, and the manager has the results"
+    log "host_sca: the device is assessed against the app's Home Assistant OS policy, and the agent has the results"
     local vol="e2e-hsca-data-${E2E_ID}" h="e2e-hsca-${E2E_ID}" c="e2e-hsca-agent-${E2E_ID}" name="e2e-hsca-agent"
     # Nothing here sets sca_enabled or sca_host_policy: what a user who changed nothing gets. A short interval, so that
     # a change on the device is assessed again within the test.
@@ -1002,12 +1025,10 @@ scenario_host_sca() {
         return 0
     fi
     host_settle "${c}"
-    local id
-    id="$(manager_agent_id "${name}")"
 
     # --- the policy is where the agent reads it, and Wazuh accepted it
     assert "the app wrote its policy next to the agent's files" docker exec "${c}" test -f /data/ossec/ruleset/ha/home_assistant_os.yml
-    if wait_for 120 "the policy is loaded" container_log_matches "${c}" "sca: INFO: Loaded policy '.*/ruleset/ha/home_assistant_os.yml'"; then
+    if wait_for 120 "the policy is loaded" agent_db_has "${c}" sca/db/sca.db "SELECT 1 FROM sca_policy WHERE id = 'home_assistant_os'"; then
         pass "the agent loaded the policy"
     else
         fail "the agent loaded the policy"
@@ -1017,56 +1038,59 @@ scenario_host_sca() {
     container_log_matches "${c}" "sca: (ERROR|WARNING)" \
         && fail "Wazuh found nothing wrong with the policy (no SCA warning or error in the log)" \
         || pass "Wazuh found nothing wrong with the policy (no SCA warning or error in the log)"
-    container_log_matches "${c}" "sca: INFO: Skipping policy '.*cis_debian13.yml'" \
+    container_log_matches "${c}" 'sca: INFO: Policy "cis_debian[0-9]*" skipped' \
         && pass "Wazuh's own Debian policy is left out: this is not Debian" || fail "Wazuh's own Debian policy is left out: this is not Debian"
     check_equal "the status page says the configuration assessment is on" "$(ui_json "${h}" /api/status .summary.modules.sca)" true
 
     # --- the manager has the results
-    if wait_for 240 "the manager has every check's result" sca_has_all_results "${id}"; then
-        pass "the manager has the result of all 8 checks of the policy"
+    if wait_for 240 "the agent has every check's result" sca_has_all_results "${c}"; then
+        pass "the agent has the result of all 8 checks of the policy"
     else
-        fail "the manager has the result of all 8 checks of the policy (has: $(sca_checks "${id}" | tr '\n' ' '))"
+        fail "the agent has the result of all 8 checks of the policy (has: $(sca_checks "${c}" | tr '\n' ' '))"
         dump_agent "${c}"
         return 0
     fi
     check_equal "and lists the policy by its name" \
-        "$(manager_item "/sca/${id}" '.policy_id + ": " + .name')" "home_assistant_os: Home Assistant OS device"
+        "$(agent_db "${c}" sca/db/sca.db "SELECT id || ': ' || name FROM sca_policy WHERE id = 'home_assistant_os'")" "home_assistant_os: Home Assistant OS device"
 
     # --- and they are right about the device. The stand-in has an SSH key for root and a Docker socket of mode 0660,
     # no key waiting on the boot partition and no second account with user ID 0.
-    check_equal "debug SSH access is on (root has a key): the check fails" "$(sca_result "${id}" 910001)" failed
-    check_equal "no SSH key waits on the boot partition" "$(sca_result "${id}" 910002)" passed
-    check_equal "only root has user ID 0" "$(sca_result "${id}" 910003)" passed
-    check_equal "the Docker socket is not open to everyone" "$(sca_result "${id}" 910004)" passed
-    check_equal "the Wazuh manager cannot run commands through the agent" "$(sca_result "${id}" 910008)" passed
+    check_equal "debug SSH access is on (root has a key): the check fails" "$(sca_result "${c}" 910001)" failed
+    check_equal "no SSH key waits on the boot partition" "$(sca_result "${c}" 910002)" passed
+    check_equal "only root has user ID 0" "$(sca_result "${c}" 910003)" passed
+    check_equal "the Docker socket is not open to everyone" "$(sca_result "${c}" 910004)" passed
+    check_equal "the Wazuh manager cannot run commands through the agent" "$(sca_result "${c}" 910008)" passed
     # These depend on the machine the test runs on, so what they should say is worked out from the machine itself.
     local used expected protections writable
     used="$(docker exec "${h}" bash -c "df -P /mnt/data | awk 'NR==2 {print \$5}' | tr -d %")"
     expected=passed
     [[ "${used}" -ge 90 ]] && expected=failed
-    check_equal "the data partition is ${used}% full: the check says ${expected}" "$(sca_result "${id}" 910005)" "${expected}"
+    check_equal "the data partition is ${used}% full: the check says ${expected}" "$(sca_result "${c}" 910005)" "${expected}"
     protections="$(docker exec "${h}" bash -c 'cat /proc/sys/fs/protected_hardlinks /proc/sys/fs/protected_symlinks /proc/sys/fs/protected_regular /proc/sys/fs/protected_fifos' | paste -sd' ')"
     expected=failed
     [[ "${protections}" =~ ^1\ 1\ [12]\ [12]$ ]] && expected=passed
-    check_equal "the kernel's protections are '${protections}': the check says ${expected}" "$(sca_result "${id}" 910006)" "${expected}"
+    check_equal "the kernel's protections are '${protections}': the check says ${expected}" "$(sca_result "${c}" 910006)" "${expected}"
     writable="$(docker exec "${h}" bash -c 'find /etc -xdev -type f -perm -0002 | wc -l')"
     expected=failed
     [[ "${writable}" -eq 0 ]] && expected=passed
-    check_equal "${writable} files in /etc can be written by everyone: the check says ${expected}" "$(sca_result "${id}" 910007)" "${expected}"
+    check_equal "${writable} files in /etc can be written by everyone: the check says ${expected}" "$(sca_result "${c}" 910007)" "${expected}"
 
     # --- the next assessment sees what changed: the key is removed, the socket opened to everyone
     docker exec "${h}" bash -c 'rm -f /root/.ssh/authorized_keys; chmod 666 /run/docker.sock'
-    if wait_for 240 "the next assessment" sca_sees_the_change "${id}"; then
+    if wait_for 240 "the next assessment" sca_sees_the_change "${c}"; then
         pass "the next assessment sees the changes (SSH access off: passes; Docker socket open to everyone: fails)"
     else
-        fail "the next assessment sees the changes (910001 is '$(sca_result "${id}" 910001)', 910004 is '$(sca_result "${id}" 910004)')"
+        fail "the next assessment sees the changes (910001 is '$(sca_result "${c}" 910001)', 910004 is '$(sca_result "${c}" 910004)')"
     fi
 
     # --- switched off, the policy is not run and not left behind
     write_options "${vol}" "{\"monitor_host\": true, \"manager_address\": \"${MANAGER}\", \"agent_name\": \"${name}\", \"sca_host_policy\": false, ${FAST}}"
     host_agent_start "${c}" "${vol}" "${h}"
-    if wait_for 150 "the module is off" container_log_has "${c}" "sca: INFO: Module disabled. Exiting."; then
-        pass "with sca_host_policy off (and sca_enabled off) the SCA module does not run"
+    if wait_for 150 "the agent runs again" container_log_has "${c}" "Wazuh agent running:"; then
+        sleep 20   # the module would have started by now: Wazuh starts it, and says so, within seconds of the daemon
+        container_log_has "${c}" "modulesd:sca: INFO: Started" \
+            && fail "with sca_host_policy off (and sca_enabled off) the SCA module does not run" \
+            || pass "with sca_host_policy off (and sca_enabled off) the SCA module does not run"
     else
         fail "with sca_host_policy off (and sca_enabled off) the SCA module does not run"
         dump_agent "${c}"
@@ -1179,16 +1203,14 @@ scenario_host_apparmor() {
         return 0
     fi
     host_settle "${c}"
-    local id victim
-    id="$(manager_agent_id "${name}")"
+    local victim
     # The stand-in device's main process: it runs outside the profile, as the real device's init does.
     victim="$(docker inspect -f '{{.State.Pid}}' "${h}")"
+    wait_for 120 "the inventory is in the agent's database" agent_db_has "${c}" syscollector/db/local.db "SELECT 1 FROM dbsync_osinfo" || true
     check_equal "the inventory is the host's under the profile" \
-        "$(manager_item "/syscollector/${id}/os" '.os.name')" "${HOST_OS_NAME}"
-    docker exec "${h}" bash -c 'echo "X11Forwarding yes" >> /etc/ssh/sshd_config'
-    wait_for 90 "FIM alert" manager_has_alert_path /etc/ssh/sshd_config \
-        && pass "file integrity of the host's files works under the profile" \
-        || fail "file integrity of the host's files works under the profile"
+        "$(agent_db "${c}" syscollector/db/local.db "SELECT os_name FROM dbsync_osinfo")" "${HOST_OS_NAME}"
+    fim_event_after "${c}" "the change of the host's /etc/ssh/sshd_config under the profile" \
+        docker exec "${h}" bash -c 'echo "X11Forwarding yes" >> /etc/ssh/sshd_config'
     assert "the agent is connected after Wazuh's restart, which the app did under the profile" \
         docker exec "${c}" wazuh-ha-healthcheck
     # Reading other processes is allowed on purpose: it is how the app looks at the device.
@@ -1232,7 +1254,7 @@ scenario_host_apparmor() {
 # ---------------------------------------------------------------------------
 main() {
     local scenarios=("$@")
-    [[ ${#scenarios[@]} -gt 0 ]] || scenarios=(validation enroll journal fim config supervisor ui capabilities upgrade crash duplicate reenroll host host_cpu host_control host_unavailable host_incompatible host_audit_plugin host_packages host_sca host_apparmor password)
+    [[ ${#scenarios[@]} -gt 0 ]] || scenarios=(validation enroll journal fim config supervisor ui capabilities upgrade crash duplicate reenroll host host_cpu host_control host_unavailable host_incompatible host_audit_plugin host_packages host_sca host_apparmor token password)
 
     log "image under test: ${IMAGE}   manager: wazuh-manager ${MANAGER_VERSION}"
     # Validation needs no manager; everything else does.

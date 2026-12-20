@@ -1,0 +1,32 @@
+#!/bin/sh
+# shellcheck shell=sh
+# Installed as the agent's bin/wazuh-control by the Home Assistant app; Wazuh's own script stays next to it
+# as bin/wazuh-control.wazuh and does everything but restart.
+#
+# Wazuh 5 reloads the agent by running `bin/wazuh-control reload` itself, when the manager pushes new shared
+# configuration (the first time an agent connects, and whenever its group's configuration changes). The real
+# script then stops and starts daemons on its own, which the app cannot allow: the app starts and supervises
+# the daemons (in Home Assistant OS's own file system when it monitors the device, which a start from
+# here would not reproduce), and it would find them gone. So a reload or restart only asks the app, which
+# picks the request up within a few seconds and restarts the whole agent the way it started it.
+#
+# Usage: wazuh-control {start|stop|restart|reload|status|info ...}
+set -u
+
+# The app starts and supervises the agent, never systemd: Wazuh's script must keep every action to itself, and
+# must not ask the host's systemd about a unit (when the agent runs in the host's file system it can see one).
+export WAZUH_CONTROL_SKIP_SYSTEMD=1
+
+here="$(cd "$(dirname "$0")" && pwd)" || exit 1
+
+case "${1:-}" in
+    reload | restart)
+        cd "${here}/.." || exit 1
+        echo "$(date '+%Y/%m/%d %H:%M:%S' 2> /dev/null) bin/wazuh-control $*" >> logs/active-responses.log
+        request="var/run/ha-restart.request"
+        printf '%s\n' "$1" > "${request}.tmp" && mv -f "${request}.tmp" "${request}"
+        ;;
+    *)
+        exec "${here}/wazuh-control.wazuh" "$@"
+        ;;
+esac

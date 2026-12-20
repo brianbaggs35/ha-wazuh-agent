@@ -57,26 +57,6 @@ $o[0] as $o
         | if ($h | length) < 2 then "ha-" + $h else $h end
       end;
 
-  # Labels describing the Home Assistant host, so the Wazuh dashboard can be
-  # filtered by OS version, Core version and so on. User labels win on a clash.
-  def auto_labels:
-    if opt("auto_labels"; true) then
-      [ {key: "ha_os",                value: $i.operating_system},
-        {key: "ha_os_version",        value: $i.hassos},
-        {key: "ha_core_version",      value: $i.homeassistant},
-        {key: "ha_supervisor_version", value: $i.supervisor},
-        {key: "ha_machine",           value: $i.machine},
-        {key: "ha_arch",              value: $i.arch},
-        {key: "ha_channel",           value: $i.channel},
-        {key: "ha_app_version",       value: $i.app_version} ]
-      | map(select(.value != null and (.value | tostring | length) > 0) | .value |= tostring)
-    else [] end;
-
-  def labels:
-    (auto_labels + (opt("agent_labels"; []) | map(select(.key | present))))
-    | reduce .[] as $l ({}; .[$l.key] = $l.value)
-    | to_entries | map({key, value});
-
   # Host journal presets. Identifiers come from the Supervisor itself:
   # Core logs as "homeassistant", the Supervisor as "hassio_supervisor", each
   # app as "addon_<slug>"; the OS services are listed in its identifier table.
@@ -142,46 +122,49 @@ $o[0] as $o
   def with_host_defaults($user; $defaults):
     if host_mode and opt("fim_host_defaults"; true) then $user + ($defaults - $user) else $user end;
 
-  ( (opt("manager_address"; "") | trim) as $primary
-    | ([$primary] + (opt("manager_failover_addresses"; []) | map(trim)) | map(select(length > 0)))
-  ) as $addresses
+  # Wazuh 5 connects to one manager, over HTTPS, at <host>:<port> (the port defaults to 1517 and the
+  # manager serves everything under /wazuh-manager). An IPv6 address needs its brackets.
+  def endpoint($host; $port):
+    (if ($host | contains(":")) and ($host | startswith("[") | not) then "[" + $host + "]" else $host end)
+    + ":" + ($port | tostring);
 
-| {
-    servers: [ $addresses[] | {address: ., port: opt("manager_port"; 1514), protocol: opt("manager_protocol"; "tcp")} ],
+  # "auto" is the agent's own default: it verifies against a CA it has been given. With a CA named in the options
+  # that is "certificate", said out loud (the agent warns when it has to guess); without one the element is left
+  # out, because an enrollment token installs the CA it pins, and a password enrollment has none to verify
+  # against, which the agent then reports.
+  def verification_mode:
+    opt("manager_tls_verification"; "auto") as $m
+    | if $m != "auto" then $m
+      elif (opt("enrollment_ca_path"; "") | present) then "certificate"
+      else "" end;
 
-    client: {
-      max_retries:    opt("server_max_retries"; 5),
-      retry_interval: opt("server_retry_interval"; 10),
+{
+    manager: { endpoint: endpoint((opt("manager_address"; "") | trim); opt("manager_https_port"; 1517)) },
+
+    agent: {
       notify_time:    opt("notify_time"; 20),
-      time_reconnect: opt("time_reconnect"; 60),
       auto_restart:   (opt("auto_restart"; true) | yn),
-      crypto_method:  opt("crypto_method"; "aes"),
       config_profile: (opt("config_profile"; "homeassistant") | trim)
+    },
+
+    ssl: {
+      verification_mode: verification_mode,
+      ca_path:           (opt("enrollment_ca_path"; "") | trim | tr_path),
+      certificate_path:  (opt("enrollment_certificate_path"; "") | trim | tr_path),
+      key_path:          (opt("enrollment_key_path"; "") | trim | tr_path)
     },
 
     enrollment: {
       enabled:       (opt("enrollment_enabled"; true) | yn),
-      address:       (opt("enrollment_address"; "") | trim),
-      port:          opt("enrollment_port"; 1515),
       agent_name:    agent_name,
       groups:        (opt("agent_groups"; []) | nonblank | join(",")),
-      ca_path:       (opt("enrollment_ca_path"; "") | trim | tr_path),
-      certificate_path: (opt("enrollment_certificate_path"; "") | trim | tr_path),
-      key_path:      (opt("enrollment_key_path"; "") | trim | tr_path),
       use_password:  (opt("enrollment_password"; "") | present),
+      use_token:     (opt("enrollment_token"; "") | present),
       use_source_ip: (opt("enrollment_use_source_ip"; false) | yn),
       delay:         opt("enrollment_delay"; 20)
     },
 
-    buffer: {
-      disabled:           (opt("buffer_enabled"; true) | not | yn),
-      queue_size:         opt("buffer_queue_size"; 5000),
-      events_per_second:  opt("buffer_events_per_second"; 500)
-    },
-
     host: { enabled: host_mode },
-
-    labels: labels,
 
     journal: { localfiles: journal_localfiles },
 

@@ -37,6 +37,13 @@ if [[ -f "${out}/home_assistant_os.yml" ]]; then
     cp "${out}/home_assistant_os.yml" /var/ossec/ruleset/ha/home_assistant_os.yml
 fi
 
+# Wazuh 5 refuses a configuration whose certificate files do not exist, so give every file the
+# configuration names a stand-in (the checks only look at the configuration, not at the contents).
+while IFS= read -r tls_file; do
+    mkdir -p "$(dirname "${tls_file}")"
+    cp /etc/ssl/certs/ca-certificates.crt "${tls_file}"
+done < <(grep -oE '<(certificate_authorities|certificate|key)>[^<]+<' "${out}/ossec.conf" | sed -E 's/^<[a-z_]+>//; s/<$//')
+
 echo "@@@DAEMONS"
 for daemon in wazuh-agentd wazuh-execd wazuh-logcollector wazuh-modulesd wazuh-syscheckd; do
     output="$("/var/ossec/bin/${daemon}" -t 2>&1)"
