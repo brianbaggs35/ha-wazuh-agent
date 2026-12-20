@@ -29,7 +29,8 @@ configuration:
       the host name. System: use the system's CA list. None: never verify (not recommended).
   manager_port:
     name: Manager port (Wazuh 4 only)
-    description: No effect with Wazuh 5, which connects over HTTPS (see "Manager HTTPS port"). Kept so that an existing configuration stays valid.
+    description: No effect with Wazuh 5, which connects over HTTPS (see "Manager HTTPS port"). Kept so that an
+      existing configuration stays valid.
   manager_protocol:
     name: Manager protocol (Wazuh 4 only)
     description: No effect with Wazuh 5, which always uses HTTPS. Kept so that an existing configuration stays valid.
@@ -52,7 +53,8 @@ configuration:
     description: No effect with Wazuh 5. Kept so that an existing configuration stays valid.
   crypto_method:
     name: Encryption method (Wazuh 4 only)
-    description: No effect with Wazuh 5, which secures the connection with TLS 1.3. Kept so that an existing configuration stays valid.
+    description: No effect with Wazuh 5, which secures the connection with TLS 1.3. Kept so that an existing
+      configuration stays valid.
   auto_restart:
     name: Restart on new configuration
     description: Restart the agent automatically when the manager pushes new centralized configuration.
@@ -63,7 +65,8 @@ configuration:
       The default "homeassistant" lets you push settings to all Home Assistant agents.
   buffer_enabled:
     name: Event buffer (Wazuh 4 only)
-    description: No effect with Wazuh 5, which batches events by itself. Kept so that an existing configuration stays valid.
+    description: No effect with Wazuh 5, which batches events by itself. Kept so that an existing configuration
+      stays valid.
   buffer_queue_size:
     name: Buffer size, events (Wazuh 4 only)
     description: No effect with Wazuh 5. Kept so that an existing configuration stays valid.
@@ -79,10 +82,12 @@ configuration:
       agent on the manager yourself and supply the key as /data/ossec/etc/client.keys.
   enrollment_address:
     name: Enrollment server address (Wazuh 4 only)
-    description: No effect with Wazuh 5, which enrolls with the manager address above. Kept so that an existing configuration stays valid.
+    description: No effect with Wazuh 5, which enrolls with the manager address above. Kept so that an existing
+      configuration stays valid.
   enrollment_port:
     name: Enrollment port (Wazuh 4 only)
-    description: No effect with Wazuh 5, which enrolls on the manager's HTTPS port. Kept so that an existing configuration stays valid.
+    description: No effect with Wazuh 5, which enrolls on the manager's HTTPS port. Kept so that an existing
+      configuration stays valid.
   enrollment_token:
     name: Enrollment token
     description: >-
@@ -113,7 +118,8 @@ configuration:
       Set together with the certificate.
   enrollment_delay:
     name: Delay after enrollment (seconds)
-    description: How long the agent waits after enrolling with a password before it connects. Enrolling with a token skips it.
+    description: How long the agent waits after enrolling with a password before it connects. Enrolling with a token
+      skips it.
   enrollment_use_source_ip:
     name: Register with the source IP
     description: Register the agent with the IP address it connects from instead of "any". Leave off behind NAT.
@@ -362,10 +368,12 @@ configuration:
     description: How often the checks run.
   rootcheck_check_files:
     name: Check for rootkit files (Wazuh 4 only)
-    description: No effect with Wazuh 5, which dropped this check (file integrity monitoring covers it). Kept so that an existing configuration stays valid.
+    description: No effect with Wazuh 5, which dropped this check (file integrity monitoring covers it). Kept so
+      that an existing configuration stays valid.
   rootcheck_check_trojans:
     name: Check for trojaned binaries (Wazuh 4 only)
-    description: No effect with Wazuh 5, which dropped this check (file integrity monitoring covers it). Kept so that an existing configuration stays valid.
+    description: No effect with Wazuh 5, which dropped this check (file integrity monitoring covers it). Kept so
+      that an existing configuration stays valid.
   rootcheck_check_dev:
     name: Check /dev
     description: Look for unexpected files in /dev.
