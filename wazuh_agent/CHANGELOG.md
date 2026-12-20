@@ -19,6 +19,10 @@ Wazuh agent **4.14.11**.
 
 - Updated ha-wazuh-agent to version 1.1.2
 - Updated the Go builder image to 1.27.5 in Dockerfile
+- Updated vue to 3.5.48, vuetify to 4.4.1, vite to 8.4.4, @vitejs/plugin-vue to 6.1.2, vue-tsc to 3.4.4, eslint to 10.17.0, eslint-config-prettier to 10.2.0, typescript-eslint to 8.76.0, prettier to 3.10.3, jsdom to 31.3.0 and @types/node to 26.6.12 in the status page (TypeScript stays on 6)
+- Updated the Node.js builder image digest in Dockerfile
+- Updated the SonarQube scan action to 9.0.0, the CodeQL upload action to 4.39.7 and the create-pull-request action to 8.1.4 in the workflows
+- Updated hadolint to 2.17.0 and PyYAML to 6.0.5 in CI and release workflows
 
 ### Security
 
