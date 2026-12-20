@@ -18,6 +18,12 @@ Wazuh agent **4.14.11**.
 ### Updates
 
 - Updated ha-wazuh-agent to version 1.1.2
+- Updated the Go builder image to 1.27.5 in Dockerfile
+
+### Security
+
+- Build the status page with Go 1.27.5, which closes the HIGH findings Trivy reported for the Go 1.27.4 standard library (net/http and mime/multipart denial of service; CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049 and CVE-2026-97050 among them).
+- Upgrade the image's `login.defs` package to the Debian security release 1:4.17.5-0+deb13u1, which closes the HIGH finding CVE-2026-150246 (shadow-utils).
 
 ## [1.1.1] = 2026-12-07
 
