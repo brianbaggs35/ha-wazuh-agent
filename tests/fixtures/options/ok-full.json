@@ -1,6 +1,8 @@
 {
   "manager_address": "wazuh.example.lan",
   "manager_port": 1514,
+  "manager_https_port": 11517,
+  "manager_tls_verification": "certificate",
   "manager_protocol": "udp",
   "manager_failover_addresses": ["wazuh2.example.lan", "10.0.0.9"],
   "server_max_retries": 7,

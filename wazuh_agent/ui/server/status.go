@@ -74,11 +74,10 @@ type SummaryManager struct {
 }
 
 type SummaryEnrollment struct {
-	Enabled     bool   `json:"enabled"`
-	Address     string `json:"address"`
-	Port        int    `json:"port"`
-	PasswordSet bool   `json:"password_set"`
-	Verified    bool   `json:"verified"`
+	Enabled     bool `json:"enabled"`
+	PasswordSet bool `json:"password_set"`
+	TokenSet    bool `json:"token_set"`
+	Verified    bool `json:"verified"`
 }
 
 type SummaryApp struct {
@@ -277,7 +276,7 @@ func deriveState(daemons []Daemon, connection string) (state, headline, detail s
 	case connection == "connected":
 		return "degraded", "Running with a problem", missing + " is not running. The app will restart the agent if it does not come back."
 	case connection == "disconnected":
-		return "disconnected", "Cannot reach the manager", "The agent is running but is not connected. Check the manager address, ports 1514 and 1515, and the manager's log."
+		return "disconnected", "Cannot reach the manager", "The agent is running but is not connected. Check the manager address, port 1517 (HTTPS), and the manager's log."
 	default:
 		return "connecting", "Connecting", "The agent is starting its connection to the manager."
 	}

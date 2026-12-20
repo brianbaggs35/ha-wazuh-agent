@@ -11,6 +11,57 @@ as a normal app update.
 Before updating the app, check that your Wazuh manager is not older than the agent
 it will receive (see "Updating" in the documentation).
 
+## [1.2.0] = 2026-12-20
+
+Wazuh agent **5.0.0**.
+
+**Breaking: the Wazuh 5 agent needs a Wazuh 5 manager.** It connects over HTTPS on port 1517 only (not 1514 and 1515),
+and does not connect to a Wazuh 4 manager. A Wazuh 5 manager is a new deployment, not an upgrade of a 4.x one. If your
+manager is still Wazuh 4, stay on app version 1.1.2. See "Moving from Wazuh 4" in the documentation.
+
+### Added
+
+- Enrollment with an **enrollment token** (new option `enrollment_token`), which a Wazuh 5 manager issues through its API.
+  The token also gives the agent the manager's certificate authority, so it verifies the manager it enrolled with. The
+  app hands the token to the agent in a file only root can read, removes it after the agent has used it, and never writes
+  it to the configuration or the log.
+- New options `manager_https_port` (default 1517) and `manager_tls_verification` (`auto`, `certificate`, `full`, `system`
+  or `none`; `auto` verifies the manager when the agent has a certificate authority to verify against, and otherwise
+  the agent connects without verifying and says so in its log).
+- The status page shows an enrollment token as a chip, and its connection test tries the manager's one HTTPS port.
+
+### Updates
+
+- Updated the bundled Wazuh agent from 4.14.11 to **5.0.0**, installed from Wazuh's 5.x apt repository (Wazuh publishes
+  each major version in a repository of its own, and the 4.x one stops at 4.14.11). The weekly agent update check and the
+  status page's update check look in the 5.x repository now, and a test checks that the three agree.
+- Updated ha-wazuh-agent to version 1.2.0
+
+### Changed
+
+- The generated configuration uses Wazuh 5's `<agent>` section (`<manager><endpoint>`, `<ssl>`, `<enrollment>`) in place
+  of `<client>`, and the app validates the manager address as a single host name or IP address (a port is set with
+  `manager_https_port`).
+- Wazuh 5 reloads the agent itself when the manager pushes new configuration, by running `bin/wazuh-control`. The app
+  installs a `wazuh-control` that asks the app to restart the agent instead, as its `restart.sh` did for Wazuh 4, and
+  hands every other command to Wazuh's own script.
+- A certificate file named in the options that the app cannot read where it checks the configuration (the device's own
+  file system, when the agent runs on the device) no longer stops the start: Wazuh checks it again where the agent runs.
+- The end-to-end tests run against a Wazuh 5.0.0 manager. A Wazuh 5 manager keeps no alerts or inventory of its own
+  (they go to a Wazuh indexer, which the tests do not run), so they check what the manager's API says about the agent
+  and what the agent itself records (its event counter and the databases of its modules).
+
+### Removed
+
+- Options that Wazuh 5 no longer has still exist, so that an installation that sets them keeps starting, but do nothing:
+  `manager_port`, `manager_protocol`, `manager_failover_addresses`, `server_max_retries`, `server_retry_interval`,
+  `time_reconnect`, `crypto_method`, `buffer_enabled`, `buffer_queue_size`, `buffer_events_per_second`,
+  `enrollment_address`, `enrollment_port`, `auto_labels`, `agent_labels`, `fim_scan_on_start`, `fim_sync_max_eps`,
+  `rootcheck_check_files`, `rootcheck_check_trojans` and `sca_skip_nfs`. The app says so in its log for the ones that
+  change what you might expect (a second manager, UDP, labels, another enrollment address).
+- The Home Assistant labels (`ha_os_version`, `ha_core_version`, ...) are no longer added to events: Wazuh 5 removed
+  agent labels. The versions are still on the status page.
+
 ## [1.1.2] = 2026-12-20
 
 Wazuh agent **4.14.11**.

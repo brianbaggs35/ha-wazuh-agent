@@ -11,7 +11,7 @@ indent_size = 2
 [*.{sh,py}]
 indent_size = 4
 
-[{wazuh_agent/rootfs/usr/local/bin/*,wazuh_agent/rootfs/usr/local/lib/wazuh-ha/{hostns-start,restart-wazuh}}]
+[{wazuh_agent/rootfs/usr/local/bin/*,wazuh_agent/rootfs/usr/local/lib/wazuh-ha/{hostns-start,wazuh-control-shim}}]
 indent_size = 4
 
 [Makefile]

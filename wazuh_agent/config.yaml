@@ -1,6 +1,6 @@
 ---
 name: Wazuh Agent
-version: "1.1.2"
+version: "1.2.0"
 slug: wazuh_agent
 image: ghcr.io/brianbaggs35/wazuh_agent
 description: >-
@@ -78,8 +78,12 @@ options:
   # Where the agent runs
   monitor_host: true
 
-  # Connection
+  # Connection. Wazuh 5 agents talk to one manager over HTTPS (port 1517 by default). manager_port,
+  # manager_protocol, manager_failover_addresses, server_max_retries, server_retry_interval, time_reconnect,
+  # crypto_method and buffer_* are kept so that an existing configuration stays valid, but Wazuh 5 ignores them.
   manager_address: ""
+  manager_https_port: 1517
+  manager_tls_verification: auto
   manager_port: 1514
   manager_protocol: tcp
   manager_failover_addresses: []
@@ -94,7 +98,7 @@ options:
   buffer_queue_size: 5000
   buffer_events_per_second: 500
 
-  # Enrollment
+  # Enrollment (enrollment_port and enrollment_address are no longer used: enrollment goes to the manager above)
   enrollment_enabled: true
   enrollment_port: 1515
   enrollment_delay: 20
@@ -201,6 +205,8 @@ schema:
   monitor_host: bool
 
   manager_address: str
+  manager_https_port: port
+  manager_tls_verification: list(auto|none|certificate|full|system)
   manager_port: port
   manager_protocol: list(tcp|udp)
   manager_failover_addresses:
@@ -220,6 +226,7 @@ schema:
   enrollment_address: str?
   enrollment_port: port
   enrollment_password: password?
+  enrollment_token: password?
   enrollment_ca_path: str?
   enrollment_certificate_path: str?
   enrollment_key_path: str?

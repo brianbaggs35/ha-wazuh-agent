@@ -5,13 +5,13 @@ export const summary: Summary = {
     name: 'homeassistant',
     groups: ['default', 'iot'],
     config_profile: 'homeassistant',
-    version: '4.14.9',
+    version: '5.0.0',
   },
   manager: {
     addresses: ['10.0.0.5'],
-    port: 1514,
-    protocol: 'tcp',
-    enrollment: { enabled: true, address: '', port: 1515, password_set: true, verified: true },
+    port: 1517,
+    protocol: 'https',
+    enrollment: { enabled: true, password_set: true, token_set: false, verified: true },
   },
   modules: { journal: true, fim: true, inventory: true, rootcheck: false, active_response: false },
   host: {
@@ -52,7 +52,7 @@ export function makeUpdates(overrides: Partial<UpdateInfo> = {}): UpdateInfo {
   return {
     enabled: true,
     checked_at: '2026-10-15T11:55:00Z',
-    agent: { installed: '4.14.9', latest: '4.14.9', available: false },
+    agent: { installed: '5.0.0', latest: '5.0.0', available: false },
     app: { version: '1.0.0', latest: '1.0.0', available: false },
     ...overrides,
   }

@@ -13,7 +13,11 @@ its address, operating system, processes, files and logs, not those of a contain
 > after installing, turn **Protection mode** off on the app's Info tab. The security rating Home
 > Assistant shows is low because of this access, on purpose: see [Security](wazuh_agent/DOCS.md#security).
 
-> **Testing.** The test suite runs the app against real Wazuh managers and a stand-in for the Home
+> **Wazuh 5.** App versions from 1.2.0 bundle the Wazuh **5.0** agent, which needs a Wazuh 5 manager (a new deployment, not an
+> upgrade of a 4.x one) and port 1517/tcp. With a Wazuh 4 manager, stay on app version 1.1.x. See
+> [Moving from Wazuh 4](wazuh_agent/DOCS.md#moving-from-wazuh-4).
+
+> **Testing.** The test suite runs the app against a real Wazuh manager and a stand-in for the Home
 > Assistant OS device (enrollment, persistence, journal, file integrity, and that what the manager
 > records is the device's, not the container's), and CI runs it on amd64 and natively on arm64. The
 > app's AppArmor profile is loaded into the runner's kernel and the agent runs under it. Home
@@ -35,8 +39,8 @@ is the app's [documentation](wazuh_agent/DOCS.md).
 
 ## What it does
 
-- Enrolls with **just a manager address**; supports registration passwords, groups, certificate
-  verification, failover managers and a fixed agent name.
+- Enrolls with **just a manager address**; supports registration passwords, enrollment tokens, groups,
+  certificate verification and a fixed agent name.
 - Runs the agent **on the device**: the dashboard shows the device's real address, host name,
   operating system, CPU (also on ARM, which Wazuh cannot name by itself), processes, listening ports,
   accounts and services.

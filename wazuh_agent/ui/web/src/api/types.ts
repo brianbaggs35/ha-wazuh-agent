@@ -39,9 +39,8 @@ export interface Summary {
     protocol: string
     enrollment: {
       enabled: boolean
-      address: string
-      port: number
       password_set: boolean
+      token_set: boolean
       verified: boolean
     }
   }
@@ -94,7 +93,7 @@ export interface UpdateInfo {
 export interface ConnectionResult {
   host: string
   port: number
-  purpose: 'events' | 'enrollment'
+  purpose: 'manager'
   tested: boolean
   reachable: boolean
   millis?: number

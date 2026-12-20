@@ -43,7 +43,10 @@ const name = computed(() => registration.value?.name || agent.value?.name || 'â€
       <dt>Enrollment</dt>
       <dd>
         <template v-if="enrollment?.enabled">
-          Automatic, on port <span class="mono">{{ enrollment.port }}</span>
+          Automatic
+          <v-chip v-if="enrollment.token_set" class="ml-2" color="success" data-test="token">
+            enrollment token
+          </v-chip>
           <v-chip v-if="enrollment.password_set" class="ml-2" color="success" data-test="password">
             password protected
           </v-chip>

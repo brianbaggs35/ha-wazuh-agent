@@ -1,0 +1,5 @@
+{
+  "manager_address": "2001:db8::1",
+  "enrollment_token": "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.c2lnbmF0dXJl",
+  "manager_tls_verification": "none"
+}

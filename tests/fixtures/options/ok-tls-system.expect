@@ -1,0 +1,4 @@
+has: <endpoint>wazuh.example.lan:1517</endpoint>
+has: <verification_mode>system</verification_mode>
+has: <authorization_pass_path>etc/authd.pass</authorization_pass_path>
+no: <certificate_authorities>

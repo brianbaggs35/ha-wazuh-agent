@@ -144,7 +144,7 @@ func TestLogsEndpoint(t *testing.T) {
 func TestConnectionTestEndpoint(t *testing.T) {
 	var body struct{ Results []ConnectionResult }
 	_ = json.Unmarshal(do(testServer(t, files(true, nil)).Handler(), "GET", "/api/connection-test", gateway).Body.Bytes(), &body)
-	if len(body.Results) != 2 || !body.Results[0].Reachable {
+	if len(body.Results) != 1 || !body.Results[0].Reachable {
 		t.Errorf("got %+v", body.Results)
 	}
 

@@ -17,7 +17,7 @@ wazuh_agent/            the Home Assistant app (this is what the Supervisor sees
     usr/local/lib/wazuh-ha/   jq programs (validation, render context, the writers of ossec.conf), the awk
                               programs that find the host's paths and name an ARM CPU, hostns-start (runs
                               inside the host's mount namespace), sca/ (the app's own configuration
-                              assessment policy) and the restart.sh that replaces Wazuh's
+                              assessment policy) and the wazuh-control shim that stands in for Wazuh's
 tests/
   config/    static checks: options vs translations, the reviewed host access and its security rating, versions,
              the app's SCA policy (structure, IDs, rule syntax)
@@ -54,7 +54,10 @@ IMAGE=ha-wazuh-agent:test tests/e2e/run.sh host       # the agent against a stan
 IMAGE=ha-wazuh-agent:test tests/e2e/run.sh host_apparmor  # the same under the app's AppArmor profile; needs sudo and an AppArmor kernel, skips itself otherwise
 ```
 
-`MANAGER_VERSION=4.14.10` runs the end-to-end tests against a different manager version.
+`MANAGER_VERSION=5.0.0` runs the end-to-end tests against a different manager version. A Wazuh 5 manager keeps
+no alerts or inventory of its own (they go to a Wazuh indexer, which the tests do not run), so the tests look at
+what the manager's API says about the agents (enrolled, active, version, address) and at what the agent itself
+records: its event counter (`wazuh-agentd.state`) and the databases of its modules under `queue/`.
 `E2E_KEEP=1` leaves the containers behind for debugging.
 
 ## What the app assumes about Home Assistant
@@ -135,5 +138,8 @@ A weekly workflow opens a pull request when Wazuh publishes a newer stable agent
 python3 -I scripts/wazuh_update.py check
 ```
 
-Before releasing an update that changes Wazuh's minor version, upgrade the Wazuh manager: it must
-not be older than the agent.
+Wazuh publishes each major version in a repository of its own (`production/4.x`, `production/5.x`): the
+Dockerfile, `scripts/wazuh_update.py` and the status page's update check must all look in the one the bundled
+agent comes from (a test checks that they agree). Before releasing an update that changes Wazuh's minor or major
+version, upgrade the Wazuh manager: it must not be older than the agent, and a Wazuh 5 manager is a new
+deployment, not an upgrade in place of a 4.x one.

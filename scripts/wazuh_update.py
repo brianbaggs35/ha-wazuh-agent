@@ -34,7 +34,7 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 APP = ROOT / "wazuh_agent"
 
-INDEX_URL = "https://packages.wazuh.com/4.x/apt/dists/stable/main/binary-amd64/Packages.gz"
+INDEX_URL = "https://packages.wazuh.com/production/5.x/apt/dists/stable/main/binary-amd64/Packages.gz"
 KEY_URL = "https://packages.wazuh.com/key/GPG-KEY-WAZUH"
 
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)-(\d+)$")

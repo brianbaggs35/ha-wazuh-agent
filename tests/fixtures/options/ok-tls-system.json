@@ -1,0 +1,5 @@
+{
+  "manager_address": "wazuh.example.lan",
+  "manager_tls_verification": "system",
+  "enrollment_password": "pw"
+}

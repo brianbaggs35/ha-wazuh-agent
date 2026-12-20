@@ -18,16 +18,15 @@ inventory and file integrity events appear in the Wazuh dashboard under **Agents
 > into the test machine's kernel. Home Assistant itself (the Supervisor, its handling of Protection
 > mode, how it installs the profile, ingress) is not part of the automated tests.
 
-Bundled agent: **Wazuh 4.14.11** (see the changelog for the version in each release).
+Bundled agent: **Wazuh 5.0.0** (see the changelog for the version in each release).
 
 ## Before you start
 
 | You need | Details |
 | --- | --- |
-| A Wazuh manager | Version 4.x, reachable from the Home Assistant device. |
-| Port **1514/tcp** open to the manager | Where the agent sends events (UDP if you choose UDP). |
-| Port **1515/tcp** open to the manager | Only needed to enroll the first time. |
-| A compatible manager version | Wazuh requires the manager to be the same version as the agent **or newer**. In testing, the 4.14.11 agent connected to a 4.14.10 manager without trouble. An agent from a newer *minor* line (for example 4.15) will not connect to a 4.14 manager: upgrade the manager first. |
+| A Wazuh **5** manager | Version 5.0.0 or newer, reachable from the Home Assistant device. A Wazuh 5 manager is a new deployment (Wazuh does not upgrade a 4.x manager in place), and a 5.x agent does not connect to a 4.x manager. If yours is still 4.x, keep this app at version 1.1.x (the Wazuh 4.14 agent) until you have one. |
+| Port **1517/tcp** open to the manager | The one port a Wazuh 5 agent uses: it talks to the manager over HTTPS, to enroll and to send everything. Ports 1514 and 1515 are not used. |
+| A compatible manager version | Wazuh requires the manager to be the same version as the agent **or newer**. An agent from a newer release (for example 5.1) will not connect to a 5.0 manager: upgrade the manager first. |
 | **Protection mode off** for this app | On the app's **Info** tab. Home Assistant shares the device's process namespace with an app only while Protection mode is off, and the agent needs it to run on the device. (To monitor only the app's own container instead, see `monitor_host`.) |
 | A supported device | `aarch64` (Raspberry Pi 4/5, Home Assistant Green and Yellow) or `amd64`. |
 
@@ -37,8 +36,12 @@ Bundled agent: **Wazuh 4.14.11** (see the changelog for the version in each rele
 2. Open its **Info** tab and turn **Protection mode** off.
 3. Open its **Configuration** tab and set **Wazuh manager address** to the IP address or host name
    of your manager.
-4. *If your manager requires a registration password* (its `authd.pass`), enter it in
-   **Registration password**. If you never set one up, leave it empty.
+4. Give the agent a way to enroll, if your manager asks for one. A Wazuh 5 manager asks for a registration
+   password by default (its `authd.pass`): enter it in **Registration password**. Or, better, create an
+   **enrollment token** in the manager's API (`POST /agents/enrollment-tokens`) and paste it into
+   **Enrollment token**: the token also gives the agent the manager's certificate authority, so it can check
+   that it is talking to your manager (see *Verifying the manager*). Leave both empty only if your manager
+   does not ask for either.
 5. *Optional:* choose an **Agent name** (the default is the Home Assistant host name) and
    **Agent groups** (they must already exist on the manager).
 6. **Start** the app. In the **Log** tab you should see, within about half a minute:
@@ -46,7 +49,7 @@ Bundled agent: **Wazuh 4.14.11** (see the changelog for the version in each rele
    ```text
    The agent will run in the host's file system; its files are at /mnt/data/supervisor/addons/data/... on the host.
    wazuh-agentd: INFO: Valid key received
-   wazuh-agentd: INFO: (4102): Connected to the server ([your-manager]:1514/tcp).
+   wazuh-agentd:https-client: INFO: Starting https_client (server=[your-manager]:1517, agent=001, ...).
    ```
 
 7. In the Wazuh dashboard open **Agents**: the device is listed as *Active* under the name
@@ -63,15 +66,52 @@ That is the whole setup. Everything else in this document is optional tuning.
 | The log says the agent could not start in the host's file system | The device's system could not run the agent | Open an issue with the lines shown; meanwhile set `monitor_host` to `false`. |
 | The app stops right away with a list of problems | A setting is invalid | The message names the option; fix it and start again. |
 | `manager_address: required` | No manager address | Set **Wazuh manager address**. |
-| The log shows connection errors to port 1515 | The enrollment service is unreachable | Check that 1515/tcp is open from this device to the manager (firewall, container networking). |
-| The log shows connection errors to port 1514 | Enrollment worked but events cannot be sent | Check 1514/tcp (or UDP if you selected it). |
-| Enrollment is refused with a password error | The manager requires a registration password | Set **Registration password** to the manager's `authd.pass`. |
+| The log shows connection errors to port 1517 | The manager is unreachable | Check that 1517/tcp is open from this device to the manager (firewall, container networking), and that the address is the one the manager's certificate is for. |
+| The agent does not connect to a Wazuh 4 manager | A Wazuh 5 agent speaks only to a Wazuh 5 manager | Install a Wazuh 5 manager, or keep the app at 1.1.x (see *Moving from Wazuh 4*). |
+| Enrollment is refused with a password error | The manager requires a registration password | Set **Registration password** to the manager's `authd.pass`, or **Enrollment token** to a token from its API. |
+| `(4118)` or `(1215)` and the app stops | A certificate file named in the options cannot be read | Check `enrollment_ca_path`, `enrollment_certificate_path` and `enrollment_key_path`. |
 | `ERROR: Duplicate agent name: <name>. Unable to add agent (from manager)` | Another agent already uses that name | Set a different **Agent name** (each Home Assistant installation needs its own), or delete the old agent on the manager and turn on **Enroll again on the next start** for one start. |
-| The agent enrolled but shows *Disconnected* | The manager rejected or cannot reach the agent | Check the manager version (see above) and the manager's `/var/ossec/logs/ossec.log`. |
+| The agent enrolled but shows *Disconnected* | The manager rejected or cannot reach the agent | Check the manager version (see above) and the manager's log (`/var/wazuh-manager/logs/wazuh-manager.log`). |
 | The agent was deleted on the manager | Its saved key is no longer valid | Turn on **Enroll again on the next start**, start the app, then turn it **off** again. |
 
 The container's health status (`docker ps` shows it) turns *healthy* only once the agent
 is connected to the manager.
+
+### Verifying the manager
+
+A Wazuh 5 agent connects over HTTPS and can check the manager's certificate. How strictly is
+`manager_tls_verification`:
+
+| Value | What the agent does |
+| --- | --- |
+| `auto` (default) | With an **enrollment token** or a CA certificate (`enrollment_ca_path`), the agent verifies the manager against that authority (`certificate`). With neither it has nothing to verify against, connects anyway and says so in its log (`TLS verification is disabled`), and the status page shows the manager as not verified. |
+| `certificate` | The certificate must be signed by the authority the agent knows (the token's, or `enrollment_ca_path`). |
+| `full` | As `certificate`, and the manager's address must also be one the certificate names. |
+| `system` | The authorities in this system's own list. Do not set `enrollment_ca_path` with it. |
+| `none` | No verification. Anyone on the network path can pretend to be the manager. |
+
+An enrollment token is the simplest way to a verified connection: it names the manager, carries a fingerprint of
+its certificate authority and can be limited to a number of uses, and the agent keeps the authority it
+verifies against afterwards.
+
+## Moving from Wazuh 4
+
+This app version bundles the Wazuh **5** agent, which cannot talk to a Wazuh 4 manager. To move:
+
+1. Set up a Wazuh 5 manager (a new deployment: Wazuh 5 is not an upgrade in place of a 4.x manager, and its alerts
+   and inventory are kept in a Wazuh indexer instead of files on the manager).
+2. Update the app. Its options are unchanged, so it starts with the configuration you had. Set
+   **Wazuh manager address** to the new manager, and give it a **Registration password** or an **Enrollment
+   token**. The agent enrolls again as a new agent on the new manager: the old key belongs to the old manager.
+   Turn on **Enroll again on the next start** for that one start if the app already has a key from the old
+   manager, and turn it off afterwards.
+3. The options that only made sense for Wazuh 4 (a second manager, UDP, retries, labels, ...) do nothing; the
+   app log lists the ones you have set (see *Configuration reference*). If you stay on a Wazuh 4 manager,
+   stay on app version 1.1.x.
+
+Things that behave differently with Wazuh 5: the agent uses port **1517** only; agent **labels** are gone, so the
+Home Assistant labels are no longer on events; and the rootkit checks of known files and trojans, and a few
+other settings, are gone (the options say so).
 
 ## The status page
 
@@ -85,7 +125,7 @@ The banner at the top says what state the agent is in:
 | --- | --- |
 | **Running and connected** | The agent is connected to the manager and sending events. |
 | **Connecting** | The agent is starting its connection to the manager. |
-| **Cannot reach the manager** | The agent runs but is not connected: check the address, ports 1514 and 1515, and the manager's log. |
+| **Cannot reach the manager** | The agent runs but is not connected: check the address, port 1517 (HTTPS), and the manager's log. |
 | **Running with a problem** | Connected, but one of the agent's services has stopped; the app restarts the agent if it does not come back. |
 | **Agent stopped** | The agent is not running. The app restarts it; if this persists, read the log. |
 | **Host access is needed** | The agent was asked to monitor the device and cannot: most often Protection mode is on. The banner says what to do; nothing was started. |
@@ -96,11 +136,11 @@ Below it, cards show:
 | Card | What it tells you |
 | --- | --- |
 | **Registration** | The name and agent ID the manager knows this device by, its groups, config profile and how it enrolled. The agent's key is never shown. |
-| **Connection** | Manager address, last keep-alive and reply, messages sent and waiting, and a **Test the connection** button that tries the manager's ports from the app. |
+| **Connection** | Manager address, last keep-alive and reply, messages sent and waiting (a Wazuh 5 agent reports neither a last reply nor a queue, so they show a dash), and a **Test the connection** button that tries the manager's port from the app. |
 | **Agent services** | Each Wazuh service (connection, log collection, file integrity, inventory, ...) and whether it runs. |
 | **What is monitored** | Which sources are switched on: journal, file integrity, inventory, rootkit checks, configuration assessment, and whether active response and remote commands are allowed. |
 | **Updates** | Whether Wazuh has published a newer agent than the one in this app, and whether a newer version of the app exists. Updating the agent means updating the app (see *Updating*). |
-| **This device** | Where the agent runs (the device, or only the app's container), the device's name and the Home Assistant versions the labels describe. |
+| **This device** | Where the agent runs (the device, or only the app's container), the device's name and the Home Assistant versions. |
 | **Agent log** | The tail of the agent's log, with a copy button. |
 
 The page is read-only: it cannot start, stop or change anything. It is served by an
@@ -193,7 +233,7 @@ translated: write the device's paths there.
   chooses the advisories by the package's format first and uses the operating system only for advisories that
   name one, so Python packages should be matched on an operating system Wazuh does not know. The documentation
   does not say so, and the tests cannot run the vulnerability detection (it needs Wazuh's indexer and its feed),
-  so this is read from the source and not observed. Findings appear on a manager that has vulnerability
+  so this is read from the source and not observed. (That source was Wazuh 4.14.9; Wazuh 5 moves the matching to the manager and its indexer, and this was not read again for it.) Findings appear on a manager that has vulnerability
   detection set up, and only for packages that are vulnerable, so the dashboard's vulnerability counts can be
   zero while the inventory lists well over a thousand packages. The Supervisor's own entry is called
   `supervisor`, like an unrelated package of the Python index; OSV, which Wazuh uses for Python, lists no
@@ -213,11 +253,10 @@ translated: write the device's paths there.
 
 ## Labels
 
-With **Add Home Assistant labels** on (the default), every event carries these labels, so
-you can filter on them in the dashboard (for example `agent.labels.ha_core_version`):
-
-`ha_os`, `ha_os_version`, `ha_core_version`, `ha_supervisor_version`, `ha_machine`,
-`ha_arch`, `ha_channel`, `ha_app_version`. Add your own under **Custom labels**.
+Wazuh 5 removed agent labels, so the app no longer adds the `ha_*` labels (`ha_os`, `ha_core_version`, ...) to
+events, and `auto_labels` and `agent_labels` have no effect (the app says so in its log when `agent_labels` is
+set). The Home Assistant versions are still on the app's status page. Use the agent's name, its groups and the
+configuration profile to tell devices apart in Wazuh.
 
 ## Configuration reference
 
@@ -235,27 +274,27 @@ Defaults are shown in the tab itself; the grouping below follows it.
 | Option | Purpose |
 | --- | --- |
 | `manager_address` | **Required.** Manager IP address or host name. |
-| `manager_port`, `manager_protocol` | Event port (1514) and `tcp` (default) or `udp`. |
-| `manager_failover_addresses` | More managers, tried in order (a Wazuh cluster). |
-| `server_max_retries`, `server_retry_interval` | Retries per manager and seconds between them. |
-| `notify_time`, `time_reconnect` | Keep-alive interval and reconnect delay, in seconds. |
-| `crypto_method` | `aes` (default) or `blowfish`. Keep AES. |
+| `manager_https_port` | The manager's HTTPS port (default 1517). The agent uses it for enrollment and for everything else. |
+| `manager_tls_verification` | How the agent checks the manager's certificate: `auto` (default), `certificate`, `full`, `system` or `none`. See *Verifying the manager*. |
+| `notify_time` | Keep-alive interval, in seconds. |
 | `auto_restart` | Restart when the manager pushes new centralized configuration. |
 | `config_profile` | Profile name(s) the manager can target in `agent.conf`. Default `homeassistant`. |
-| `buffer_enabled`, `buffer_queue_size`, `buffer_events_per_second` | The agent's event buffer. |
+| `manager_port`, `manager_protocol`, `manager_failover_addresses`, `server_max_retries`, `server_retry_interval`, `time_reconnect`, `crypto_method`, `buffer_enabled`, `buffer_queue_size`, `buffer_events_per_second` | **No effect with Wazuh 5.** A Wazuh 5 agent connects to one manager over HTTPS, and its reconnection and queue are not configurable. They stay in the configuration so that an installation that sets them keeps starting; the app warns when one that matters (a second manager, UDP) is set. |
 
 ### Enrollment and identity
 
 | Option | Purpose |
 | --- | --- |
-| `enrollment_enabled`, `enrollment_address`, `enrollment_port` | Automatic enrollment and where the enrollment service is (default 1515, same host as the manager). |
+| `enrollment_enabled` | Automatic enrollment (the manager is the one in `manager_address`, on `manager_https_port`). |
 | `enrollment_password` | The manager's registration password, if it requires one. |
+| `enrollment_token` | An enrollment token from the manager's API. It is used once, for the first start (or after **Enroll again**); the agent then keeps the manager's certificate authority and the secret it needs to enroll again. |
 | `enrollment_ca_path` | CA certificate to verify the manager's identity, for example `/config/ca.pem`. |
+| `enrollment_address`, `enrollment_port` | **No effect with Wazuh 5:** the agent enrolls with the manager it connects to. |
 | `enrollment_certificate_path`, `enrollment_key_path` | Agent certificate and key, to prove the agent's identity to the manager. Set both or neither. |
 | `enrollment_delay`, `enrollment_use_source_ip` | Wait after enrolling; register with the source IP (leave off behind NAT). |
 | `force_reenroll` | Discard the saved key and enroll again on this start. **Turn it off afterwards.** |
 | `agent_name`, `agent_groups` | Name in Wazuh and groups to join. |
-| `auto_labels`, `agent_labels` | Home Assistant labels and your own key/value labels. |
+| `auto_labels`, `agent_labels` | **No effect with Wazuh 5** (it removed labels). |
 
 ### Log collection
 
@@ -308,22 +347,23 @@ become (`no-replace`, `wspace`, `tab` or `none`) and `multiline_timeout` how man
 
 | Option | Purpose |
 | --- | --- |
-| `fim_enabled`, `fim_frequency`, `fim_scan_on_start` | Turn it on, full-scan interval, scan at start. |
+| `fim_enabled`, `fim_frequency` | Turn it on, full-scan interval. (`fim_scan_on_start` has no effect with Wazuh 5.) |
 | `fim_host_defaults` | Also watch the device's system files: `/etc`, `/usr/bin`, `/usr/sbin`, `/bin`, `/sbin`, the boot partition `/mnt/boot`, root's SSH keys `/root/.ssh` and your own apps `/mnt/data/supervisor/addons/local`, with the ignores a Wazuh package ships. Only when monitoring the device. Your own directories are added to these. |
 | `fim_directories` | Paths to watch: `path`, `realtime`, `report_changes`, `check_all`, `restrict`, `tags`, `recursion_level`. |
 | `fim_ignore`, `fim_ignore_sregex` | Paths and patterns to leave out (defaults skip logs, databases, caches). |
 | `fim_nodiff`, `fim_nodiff_sregex` | Paths whose **content is never sent** (default: `secrets.yaml`, `.storage`, `/ssl`; with `fim_host_defaults` also the password files). |
 | `fim_max_eps`, `fim_process_priority`, `fim_file_limit` | Throttling, scanner priority, file cap. |
 | `fim_diff_disk_quota`, `fim_diff_file_size` | With `report_changes` on, the disk the stored copies of changed files may take (default `1GB`) and the largest file that shows what changed (default `50MB`), as a number and `KB`, `MB` or `GB`. |
-| `fim_sync_enabled`, `fim_sync_interval`, `fim_sync_max_eps` | Inventory synchronization with the manager. |
+| `fim_sync_enabled`, `fim_sync_interval` | Synchronization of the file inventory with the manager. (`fim_sync_max_eps` has no effect with Wazuh 5.) |
 
 `fim_ignore_sregex` uses Wazuh's *simple* regular expressions: `^` and `$` anchor, `|` means
 "or", and everything else, including `.`, matches literally.
 
 ### Rootkit checks, SCA and inventory
 
-`rootcheck_*` toggle each check and its frequency. `sca_host_policy` switches the app's own
-checks of the device, and `sca_enabled`, `sca_interval`, `sca_scan_on_start`, `sca_skip_nfs` and
+`rootcheck_*` toggle each check and its frequency (`rootcheck_check_files` and `rootcheck_check_trojans` have no
+effect with Wazuh 5, which removed those two checks). `sca_host_policy` switches the app's own
+checks of the device, and `sca_enabled`, `sca_interval`, `sca_scan_on_start` and
 `sca_policies` control security configuration assessment in general (list your own policy files in
 `sca_policies`, and turn `sca_enabled` on to run them). `inventory_*` toggle the inventory sections and the
 interval.
@@ -375,9 +415,10 @@ Example `ossec_extra.conf`:
 
 ```xml
 <ossec_config>
-  <labels>
-    <label key="room">basement</label>
-  </labels>
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/share/myapp/app.log</location>
+  </localfile>
 </ossec_config>
 ```
 
@@ -437,14 +478,16 @@ Nothing about the device is changed: the app's own data folder is the only thing
 overlay mounts cannot propagate back (the tests check the real device's account files, `cpuinfo`, `/home`
 and mount table afterwards), and when the app stops, the agent's processes are stopped with it.
 
-The agent's processes are supervised by the app, not by the device: Wazuh's own restart script
-restarts through systemd when it finds one, which on Home Assistant OS would be a restart of a service
-that does not exist, so the app installs a restart script that asks the app to restart the agent.
+The agent's processes are supervised by the app, not by the device: a Wazuh 5 agent reloads itself, when the
+manager pushes new configuration, by running its own `bin/wazuh-control`, which would start daemons the app does
+not supervise (and, on the device, outside the device's file system). The app installs a `wazuh-control` that
+asks the app to restart the agent for a reload or restart, and hands every other command to Wazuh's own
+script.
 
 ### Permissions, and how they were checked
 
-Wazuh's documentation lists what an agent needs from the **network** (outbound 1514/tcp, or UDP if
-chosen, to send events; outbound 1515/tcp to enroll) and nothing about Linux capabilities, so the
+Wazuh's documentation lists what an agent needs from the **network** (outbound 1517/tcp, over HTTPS, to
+enroll and to send events) and nothing about Linux capabilities, so the
 test suite measures them: against a real manager, in a plain container, the agent enrolls, connects
 and runs all five daemons with only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID` and `KILL`,
 with the reduced set a current Supervisor leaves a container, and not at all with none. Running on the
@@ -467,7 +510,10 @@ enrollment protected with a registration password.
 ### Secrets
 
 The registration password is written to a file readable only by root and the agent's
-account and is never written to the configuration file, the log or a command line. The
+account and is never written to the configuration file, the log or a command line. An enrollment token is
+handed to the agent in a file only root can read, which the agent consumes at its first start and the app removes
+afterwards; it too is never written to the configuration file or the log, and the app keeps nothing of it but the
+option you typed. The
 agent's key is stored in the app's persistent storage and is included in Home Assistant
 backups: restore a backup only onto the device it came from, or two devices would claim
 the same Wazuh identity.
@@ -482,7 +528,7 @@ weekly and opens a change when Wazuh has published a new stable agent; it is tes
 a real manager and scanned before it is released.
 
 **Update your Wazuh manager first** when an update moves to a newer Wazuh minor version
-(for example 4.14 to 4.15), because the manager must not be older than the agent.
+(for example 5.0 to 5.1), because the manager must not be older than the agent.
 
 The agent keeps its identity and databases across updates.
 
@@ -509,9 +555,9 @@ databases are consistent. A restored backup comes back with the agent's key; see
   2026.9 and later, whose command line changed, and listed nothing.
 - **Configuration assessment is empty:** it needs the agent to run on the device (not `monitor_host: false`),
   the option `sca_host_policy` on, and a few minutes after the app starts for the first scan to reach the manager.
-  The Log tab shows `sca: INFO: Loaded policy ...home_assistant_os.yml` and `Evaluation finished for policy`. The
-  Debian policy that comes with Wazuh is also loaded and skipped each time (`Skipping policy ... cis_debian13.yml`);
-  that is expected.
+  The Log tab shows `sca: INFO: Scan started` and `Scan ended`, and no `skipped` line for
+  `home_assistant_os`. The Debian policy that comes with Wazuh is loaded and skipped each time
+  (`Policy "cis_debian7" skipped: its requirements are not met`); that is expected.
 - **Alerts carry other paths than before 1.0.3:** file integrity paths are the device's own now (for
   example `/mnt/data/supervisor/homeassistant/configuration.yaml`); adjust rules and dashboards that
   match the old ones.

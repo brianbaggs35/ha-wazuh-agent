@@ -19,7 +19,21 @@ describe('RegistrationCard', () => {
     const wrapper = mountCard(makeStatus())
     expect(wrapper.find('[data-test="password"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="verified"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('1515')
+    expect(wrapper.text()).toContain('Automatic')
+    expect(wrapper.find('[data-test="token"]').exists()).toBe(false)
+  })
+
+  it('shows when an enrollment token is used', () => {
+    const withToken = {
+      ...summary,
+      manager: {
+        ...summary.manager,
+        enrollment: { ...summary.manager.enrollment, password_set: false, token_set: true },
+      },
+    }
+    const wrapper = mountCard(makeStatus({ summary: withToken }))
+    expect(wrapper.find('[data-test="token"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="password"]').exists()).toBe(false)
   })
 
   it('leaves the security chips out when neither is configured', () => {
@@ -27,7 +41,12 @@ describe('RegistrationCard', () => {
       ...summary,
       manager: {
         ...summary.manager,
-        enrollment: { ...summary.manager.enrollment, password_set: false, verified: false },
+        enrollment: {
+          ...summary.manager.enrollment,
+          password_set: false,
+          token_set: false,
+          verified: false,
+        },
       },
     }
     const wrapper = mountCard(makeStatus({ summary: open }))

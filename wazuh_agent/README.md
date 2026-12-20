@@ -42,11 +42,12 @@ is for and what the app does with it.
 
 Open the **Documentation** tab for the full guide. In short:
 
-1. Allow ports **1514/tcp** and **1515/tcp** from this device to your Wazuh manager.
+1. Have a Wazuh **5** manager (this version bundles the Wazuh 5.0 agent, which does not talk to a 4.x manager),
+   and allow port **1517/tcp** from this device to it.
 2. Turn **Protection mode** off on the Info tab.
-3. Set **Wazuh manager address** in the Configuration tab (and a registration password if
-   your manager requires one).
-4. Start the app and check the **Log** tab for `Connected to the server`.
+3. Set **Wazuh manager address** in the Configuration tab, and a registration password or an
+   enrollment token if your manager asks for one.
+4. Start the app and check the **Log** tab for `Starting https_client`, and the status page for *connected*.
 
 *Wazuh is a trademark of Wazuh, Inc. This app is an independent project: it is not affiliated with,
 endorsed by or sponsored by Wazuh, Inc.*

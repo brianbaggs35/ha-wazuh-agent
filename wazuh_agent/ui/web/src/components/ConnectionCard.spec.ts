@@ -20,7 +20,7 @@ const withStatus = (status: string): Status => makeStatus({ connection: { status
 describe('ConnectionCard', () => {
   it('shows the manager and how recently the agent was heard from', () => {
     const wrapper = mountCard(makeStatus())
-    expect(wrapper.text()).toContain('10.0.0.5:1514 TCP')
+    expect(wrapper.text()).toContain('10.0.0.5:1517 HTTPS')
     expect(wrapper.find('[data-test="keepalive"]').text()).toBe('10 s ago')
     expect(wrapper.find('[data-test="ack"]').text()).toBe('9 s ago')
     expect(wrapper.text()).toContain('36')
@@ -48,8 +48,8 @@ describe('ConnectionCard', () => {
       manager: { ...summary.manager, addresses: ['10.0.0.5', '10.0.0.6'] },
     }
     const text = mountCard(makeStatus({ summary: many })).text()
-    expect(text).toContain('10.0.0.5:1514')
-    expect(text).toContain('10.0.0.6:1514')
+    expect(text).toContain('10.0.0.5:1517')
+    expect(text).toContain('10.0.0.6:1517')
   })
 
   it('cannot test the connection without a manager', () => {
@@ -76,27 +76,27 @@ describe('ConnectionCard', () => {
     const results: ConnectionResult[] = [
       {
         host: '10.0.0.5',
-        port: 1514,
-        purpose: 'events',
+        port: 1517,
+        purpose: 'manager',
         tested: true,
         reachable: true,
         millis: 12,
       },
       {
-        host: '10.0.0.5',
-        port: 1515,
-        purpose: 'enrollment',
+        host: '10.0.0.7',
+        port: 1517,
+        purpose: 'manager',
         tested: true,
         reachable: false,
         note: 'connection refused',
       },
       {
         host: '10.0.0.6',
-        port: 1514,
-        purpose: 'events',
+        port: 1517,
+        purpose: 'manager',
         tested: false,
         reachable: false,
-        note: 'UDP cannot be tested',
+        note: 'not tested',
       },
     ]
     const wrapper = mountCard(makeStatus(), { results })
@@ -104,7 +104,7 @@ describe('ConnectionCard', () => {
     expect(chips).toEqual(['reachable', 'unreachable', 'not tested'])
     expect(wrapper.text()).toContain('12 ms')
     expect(wrapper.text()).toContain('connection refused')
-    expect(wrapper.text()).toContain('UDP cannot be tested')
+    expect(wrapper.text()).toContain('not tested')
   })
 
   it('says there is nothing to test when the list is empty', () => {

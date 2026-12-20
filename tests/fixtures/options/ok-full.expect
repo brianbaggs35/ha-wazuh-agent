@@ -1,24 +1,25 @@
-has: <address>wazuh.example.lan</address>
-has: <address>wazuh2.example.lan</address>
-has: <address>10.0.0.9</address>
-has: <protocol>udp</protocol>
-has: <max_retries>7</max_retries>
+# Wazuh 5: one HTTPS endpoint, the options that only mattered to Wazuh 4 write nothing
+has: <endpoint>wazuh.example.lan:11517</endpoint>
+no: wazuh2.example.lan
+no: <protocol>
+no: <max_retries>
+no: <client>
+no: <labels>
+no: enroll.example.lan
+no: <check_files>
+no: <check_trojans>
+no: <max_eps>20</max_eps>
+has: <verification_mode>certificate</verification_mode>
+has: <certificate_authorities>/config/ca.pem</certificate_authorities>
+has: <certificate>/config/agent.pem</certificate>
+has: <key>/config/agent.key</key>
 has: <config-profile>homeassistant, custom</config-profile>
 has: <auto_restart>no</auto_restart>
-has: <manager_address>enroll.example.lan</manager_address>
-has: <port>1516</port>
 has: <agent_name>ha-living-room</agent_name>
 has: <groups>homeassistant,iot</groups>
-has: <server_ca_path>/config/ca.pem</server_ca_path>
-has: <agent_certificate_path>/config/agent.pem</agent_certificate_path>
-has: <agent_key_path>/config/agent.key</agent_key_path>
 has: <authorization_pass_path>etc/authd.pass</authorization_pass_path>
 has: <use_source_ip>yes</use_source_ip>
 no: s3cret
-has: <label key="site">home</label>
-has: <label key="ha_arch">overridden</label>
-no: <label key="ha_arch">aarch64</label>
-has: <label key="ha_os_version">16.2</label>
 has: <filter field="SYSLOG_IDENTIFIER">^(sshd|sshd-session|dropbear|sudo|su|login|systemd-logind)$</filter>
 no: <filter field="_TRANSPORT">^kernel$</filter>
 has: <filter field="SYSLOG_IDENTIFIER">^addon_</filter>

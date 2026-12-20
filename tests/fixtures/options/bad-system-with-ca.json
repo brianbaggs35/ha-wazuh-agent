@@ -1,0 +1,1 @@
+{"manager_address": "wazuh.example.lan", "manager_tls_verification": "system", "enrollment_ca_path": "/config/ca.pem"}

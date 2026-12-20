@@ -100,11 +100,7 @@ func (s *Server) logs(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) connectionTest(w http.ResponseWriter, r *http.Request) {
 	summary := readSummary(s.Public)
-	protocol := ""
-	if summary != nil {
-		protocol = summary.Manager.Protocol
-	}
-	results := CheckConnections(r.Context(), s.Dialer, TargetsFromSummary(summary), protocol, connectionTimeout)
+	results := CheckConnections(r.Context(), s.Dialer, TargetsFromSummary(summary), connectionTimeout)
 	writeJSON(w, map[string]any{"results": results})
 }
 

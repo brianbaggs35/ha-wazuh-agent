@@ -31,7 +31,7 @@ status='connected'
 const expectedAll = "wazuh-agentd\nwazuh-execd\nwazuh-logcollector\nwazuh-modulesd\nwazuh-syscheckd\n"
 
 const summaryJSON = `{"agent":{"name":"homeassistant","groups":["default"],"config_profile":"homeassistant","version":"4.14.9"},
- "manager":{"addresses":["10.0.0.5"],"port":1514,"protocol":"tcp","enrollment":{"enabled":true,"address":"","port":1515,"password_set":false,"verified":false}},
+ "manager":{"addresses":["10.0.0.5"],"port":1517,"protocol":"https","enrollment":{"enabled":true,"password_set":false,"token_set":false,"verified":false}},
  "modules":{"fim":true},"host":{"hostname":"homeassistant"},"app":{"version":"1.0.0"}}`
 
 func files(fresh bool, extra map[string]string) fstest.MapFS {

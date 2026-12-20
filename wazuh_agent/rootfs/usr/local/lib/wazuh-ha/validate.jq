@@ -24,7 +24,7 @@ $o[0] as $o
         if ($c | type) == "number" then . + "[\($c)]"
         elif . == "" then $c
         else . + "." + $c end)) as $name
-    | if $p[0] == "enrollment_password" then
+    | if $p[0] == "enrollment_password" or $p[0] == "enrollment_token" then
         (if ($v | test("[\\n\\r]") or contains("\u0000")) then "\($name): must not contain a line break" else empty end)
       else
         (if ($v | test("<")) then "\($name): the character \"<\" is not supported (Wazuh does not decode XML entities); use the extra configuration file instead"
@@ -41,7 +41,19 @@ $o[0] as $o
    else empty end),
 
   (if ((opt("manager_address"; "") | blank) | not) and (opt("manager_address"; "") | test("[\\s,]")) then
-     "manager_address: must be a single host name or IP address (use manager_failover_addresses for more)"
+     "manager_address: must be a single host name or IP address (Wazuh 5 connects to one manager)"
+   elif ((opt("manager_address"; "") | blank) | not) and (opt("manager_address"; "") | test("/")) then
+     "manager_address: only the host name or IP address, without a scheme (https://) or a path"
+   elif ((opt("manager_address"; "") | blank) | not) and (opt("manager_address"; "") | test("^[^:\\[\\]]+:[0-9]*$")) then
+     "manager_address: only the host name or IP address; the port is manager_https_port"
+   else empty end),
+
+  (if ((opt("enrollment_token"; "") | blank) | not) and (opt("enrollment_token"; "") | test("^[A-Za-z0-9_.=-]{1,4096}$") | not) then
+     "enrollment_token: paste the whole token exactly as the Wazuh manager showed it (letters, digits, \"-\", \"_\", \".\" and \"=\" only)"
+   else empty end),
+
+  (if opt("manager_tls_verification"; "auto") == "system" and ((opt("enrollment_ca_path"; "") | blank) | not) then
+     "enrollment_ca_path: leave it empty when manager_tls_verification is system (the system's own CA list is used)"
    else empty end),
 
   (opt("manager_failover_addresses"; []) | to_entries[]
