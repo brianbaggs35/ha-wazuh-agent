@@ -11,6 +11,14 @@ as a normal app update.
 Before updating the app, check that your Wazuh manager is not older than the agent
 it will receive (see "Updating" in the documentation).
 
+## [1.1.2] = 2026-12-20
+
+Wazuh agent **4.14.11**.
+
+### Updates
+
+- Updated ha-wazuh-agent to version 1.1.2
+
 ## [1.1.1] = 2026-12-07
 
 Wazuh agent **4.14.11**.
