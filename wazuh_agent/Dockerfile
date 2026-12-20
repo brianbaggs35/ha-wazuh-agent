@@ -22,7 +22,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY ui/web ./
 RUN npm run build
 
-FROM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS ui-server
+FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS ui-server
 WORKDIR /src
 COPY ui/server ./
 # Standard library only (no third-party modules); static, stripped, reproducible.
@@ -69,7 +69,7 @@ RUN set -eux; \
     # Keep the Debian package manager, OpenSSL and the runtime libraries on the security-fixed release. \
     apt-get install -y --no-install-recommends --only-upgrade \
         apt libapt-pkg7.0 libbrotli1 libc-bin libc6 libgssapi-krb5-2 libk5crypto3 libkrb5-3 \
-        libkrb5support0 libnghttp2-14 libssl3t64 libzstd1 openssl openssl-provider-legacy zlib1g; \
+        libkrb5support0 libnghttp2-14 libssl3t64 libzstd1 login.defs openssl openssl-provider-legacy zlib1g; \
     # HTTPS only, even across redirects.
     curl -fsSL --proto '=https' --tlsv1.2 --retry 3 https://packages.wazuh.com/key/GPG-KEY-WAZUH -o /tmp/wazuh.key; \
     fingerprint="$(gpg --show-keys --with-colons /tmp/wazuh.key | awk -F: '/^fpr:/ {print $10; exit}')"; \
