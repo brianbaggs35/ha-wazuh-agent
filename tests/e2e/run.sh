@@ -153,30 +153,18 @@ scenario_fim() {
     sleep 5
 
     local w=(docker run --rm -v "${cfg}:/h" --entrypoint bash "${IMAGE}" -c)
-    "${w[@]}" 'echo "automation: []" >> /h/configuration.yaml'
-    "${w[@]}" 'echo "print(1)" > /h/custom_components/evil.py'
-    "${w[@]}" 'echo "api_key: token-after-9f3a7c1e" > /h/secrets.yaml'
-    # Noise that the default ignore list must swallow.
+    # Noise that the default ignore list must swallow: a quiet agent stays quiet.
+    local before
+    wait_for 90 "the agent has no more events to send" agent_events_settled "${c}" 8 || info "the agent was still producing events"
+    before="$(agent_events "${c}")"
     "${w[@]}" 'echo noise >> /h/home-assistant.log; echo noise > /h/home-assistant_v2.db; echo noise > /h/.storage_probe.db-wal'
+    sleep 15
+    check_equal "the recorder database and the log file are ignored (the agent produced no event for them)" "$(agent_events "${c}")" "${before}"
 
-    # The agent keeps what it knows about each file in its database: the file's hash is the one of the file as it is now
-    # exactly when the agent has seen the change (and what it reports to the manager is made from that).
-    local path file hash
-    for file in configuration.yaml custom_components/evil.py secrets.yaml; do
-        path="/homeassistant/${file}"
-        hash="$(docker run --rm -v "${cfg}:/h:ro" --entrypoint sha256sum "${IMAGE}" "/h/${file}" | cut -d' ' -f1)"
-        if wait_for 90 "FIM entry ${path}" agent_db_has "${c}" fim/db/fim.db "SELECT 1 FROM file_entry WHERE path = '${path}' AND hash_sha256 = '${hash}'"; then
-            pass "the agent saw the change of ${path}"
-        else
-            fail "the agent saw the change of ${path}"
-            fim_diagnostics "${c}"
-        fi
-    done
-    sleep 10
-    [[ -z "$(agent_db "${c}" fim/db/fim.db "SELECT path FROM file_entry WHERE path LIKE '%home-assistant_v2.db%' OR path LIKE '%.db-wal'")" ]] \
-        && pass "the recorder database is ignored" || fail "the recorder database is ignored"
-    [[ -z "$(agent_db "${c}" fim/db/fim.db "SELECT path FROM file_entry WHERE path LIKE '%home-assistant.log'")" ]] \
-        && pass "the log file is ignored" || fail "the log file is ignored"
+    # Every change that counts makes the agent produce an event of its own.
+    fim_event_after "${c}" "the change of /homeassistant/configuration.yaml" "${w[@]}" 'echo "automation: []" >> /h/configuration.yaml'
+    fim_event_after "${c}" "the new file /homeassistant/custom_components/evil.py" "${w[@]}" 'echo "print(1)" > /h/custom_components/evil.py'
+    fim_event_after "${c}" "the change of /homeassistant/secrets.yaml" "${w[@]}" 'echo "api_key: token-after-9f3a7c1e" > /h/secrets.yaml'
     # secrets.yaml changed, but its content must not be kept anywhere the agent sends from.
     local kept
     kept="$(docker exec "${c}" grep -rlF 'token-after-9f3a7c1e' /data/ossec/queue 2> /dev/null || true)"
@@ -763,20 +751,12 @@ scenario_host() {
         && pass "the app container's own accounts are not" || fail "the app container's own accounts are not"
 
     # --- file integrity of the host's own files, under the host's own paths
-    docker exec "${h}" bash -c '
-        echo "X11Forwarding yes" >> /etc/ssh/sshd_config
-        echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIe2eFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF intruder" >> /root/.ssh/authorized_keys
-        echo "homeassistant:" > /mnt/data/supervisor/homeassistant/configuration.yaml'
-    local path hash
-    for path in /etc/ssh/sshd_config /root/.ssh/authorized_keys /mnt/data/supervisor/homeassistant/configuration.yaml; do
-        hash="$(docker exec "${h}" sha256sum "${path}" | cut -d' ' -f1)"
-        if wait_for 90 "FIM entry ${path}" agent_db_has "${c}" fim/db/fim.db "SELECT 1 FROM file_entry WHERE path = '${path}' AND hash_sha256 = '${hash}'"; then
-            pass "the agent saw the change of the host's ${path}"
-        else
-            fail "the agent saw the change of the host's ${path}"
-            fim_diagnostics "${c}"
-        fi
-    done
+    fim_event_after "${c}" "the change of the host's /etc/ssh/sshd_config" \
+        docker exec "${h}" bash -c 'echo "X11Forwarding yes" >> /etc/ssh/sshd_config'
+    fim_event_after "${c}" "the change of the host's /root/.ssh/authorized_keys" \
+        docker exec "${h}" bash -c 'echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIe2eFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF intruder" >> /root/.ssh/authorized_keys'
+    fim_event_after "${c}" "the change of the host's /mnt/data/supervisor/homeassistant/configuration.yaml" \
+        docker exec "${h}" bash -c 'echo "homeassistant:" > /mnt/data/supervisor/homeassistant/configuration.yaml'
     check_equal "no entry of this agent carries the app's own path of the Home Assistant folder" \
         "$(agent_db "${c}" fim/db/fim.db "SELECT count(*) FROM file_entry WHERE path LIKE '/homeassistant/%'")" 0
 
@@ -1218,17 +1198,14 @@ scenario_host_apparmor() {
         return 0
     fi
     host_settle "${c}"
-    local victim hash
+    local victim
     # The stand-in device's main process: it runs outside the profile, as the real device's init does.
     victim="$(docker inspect -f '{{.State.Pid}}' "${h}")"
     wait_for 120 "the inventory is in the agent's database" agent_db_has "${c}" syscollector/db/local.db "SELECT 1 FROM dbsync_osinfo" || true
     check_equal "the inventory is the host's under the profile" \
         "$(agent_db "${c}" syscollector/db/local.db "SELECT os_name FROM dbsync_osinfo")" "${HOST_OS_NAME}"
-    docker exec "${h}" bash -c 'echo "X11Forwarding yes" >> /etc/ssh/sshd_config'
-    hash="$(docker exec "${h}" sha256sum /etc/ssh/sshd_config | cut -d' ' -f1)"
-    wait_for 90 "FIM entry" agent_db_has "${c}" fim/db/fim.db "SELECT 1 FROM file_entry WHERE path = '/etc/ssh/sshd_config' AND hash_sha256 = '${hash}'" \
-        && pass "file integrity of the host's files works under the profile" \
-        || fail "file integrity of the host's files works under the profile"
+    fim_event_after "${c}" "the change of the host's /etc/ssh/sshd_config under the profile" \
+        docker exec "${h}" bash -c 'echo "X11Forwarding yes" >> /etc/ssh/sshd_config'
     assert "the agent is connected after Wazuh's restart, which the app did under the profile" \
         docker exec "${c}" wazuh-ha-healthcheck
     # Reading other processes is allowed on purpose: it is how the app looks at the device.

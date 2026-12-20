@@ -188,6 +188,25 @@ agent_events_settled() {
     return
 }
 
+# fim_event_after CONTAINER DESCRIPTION COMMAND...: the agent produced an event for the change that COMMAND makes to
+# a monitored file. The agent keeps what it knows about files in a database that it commits only when it synchronizes
+# with the manager, which a manager without an indexer never completes, so the proof is the event itself: it is the
+# only thing the agent produces after a quiet spell, and the one the manager gets.
+fim_event_after() {
+    local c="$1" description="$2" before
+    shift 2
+    wait_for 90 "the agent has no more events to send" agent_events_settled "${c}" 8 || info "the agent was still producing events"
+    before="$(agent_events "${c}")"
+    "$@"
+    if wait_for 90 "an event for ${description}" agent_events_reach "${c}" "$((before + 1))"; then
+        pass "the agent saw ${description}"
+    else
+        fail "the agent saw ${description}"
+        fim_diagnostics "${c}"
+    fi
+    return 0
+}
+
 check_equal() {
     local description="$1" actual="$2" expected="$3"
     if [[ "${actual}" == "${expected}" ]]; then
