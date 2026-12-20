@@ -773,8 +773,13 @@ scenario_host() {
     docker exec "${c}" grep -q 'ask the app\|asks the app' /var/ossec/bin/wazuh-control \
         && pass "Wazuh's wazuh-control is the app's, which asks the app to restart the agent" \
         || fail "Wazuh's wazuh-control is the app's, which asks the app to restart the agent"
-    docker exec "${h}" test ! -s /tmp/systemctl.log \
-        && pass "the host's systemctl was never asked to restart anything" || fail "the host's systemctl was never asked to restart anything"
+    # Wazuh 5 itself asks systemctl about services (the inventory), so only a call that changes a service counts.
+    if docker exec "${h}" bash -c '! grep -Eq "(^| )(restart|reload|stop|start|try-restart|kill)( |$)" /tmp/systemctl.log 2> /dev/null'; then
+        pass "the host's systemctl was never asked to restart anything"
+    else
+        fail "the host's systemctl was never asked to restart anything"
+        docker exec "${h}" cat /tmp/systemctl.log 2>&1 | sed 's/^/        systemctl: /' || true
+    fi
 
     # --- the status page
     local status
