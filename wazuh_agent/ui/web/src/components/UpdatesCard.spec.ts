@@ -23,10 +23,10 @@ describe('UpdatesCard', () => {
 
   it('explains that a newer agent arrives as an update of the app', () => {
     const wrapper = mountCard(
-      makeUpdates({ agent: { installed: '4.14.9', latest: '4.14.11', available: true } }),
+      makeUpdates({ agent: { installed: '4.14.9', latest: '4.14.12', available: true } }),
     )
     expect(wrapper.find('[data-test="agent-chip"]').text()).toBe('update available')
-    expect(wrapper.find('[data-test="agent-latest"]').text()).toBe('4.14.11')
+    expect(wrapper.find('[data-test="agent-latest"]').text()).toBe('4.14.12')
     expect(wrapper.find('[data-test="agent-hint"]').text()).toContain('Settings → Apps')
   })
 
