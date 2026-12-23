@@ -13,11 +13,12 @@ it will receive (see "Updating" in the documentation).
 
 ## [1.1.3] - 2026-12-23
 
-Wazuh agent **4.14.11**.
+Wazuh agent **4.14.12**.
 
 ### Updates
 
 - Updated ha-wazuh-agent to version 1.1.3
+- Updated the Wazuh agent from 4.14.11 to 4.14.12. Make sure your Wazuh manager is not older than the agent before updating the app (see "Updating" in the documentation).
 
 ## [1.1.2] = 2026-12-20
 
