@@ -11,7 +11,9 @@
 
 E2E_ID="${E2E_ID:-$$}"
 E2E_NET="e2e-net-${E2E_ID}"
-MANAGER_VERSION="${MANAGER_VERSION:-4.14.12}"
+# Unless told otherwise, the manager is the same version as the agent in the Dockerfile.
+AGENT_VERSION="$(sed -n 's/^ARG WAZUH_VERSION=\(.*\)$/\1/p' "$(dirname "${BASH_SOURCE[0]}")/../../../wazuh_agent/Dockerfile")"
+MANAGER_VERSION="${MANAGER_VERSION:-${AGENT_VERSION}}"
 MANAGER="e2e-manager-${E2E_ID}"
 IMAGE="${IMAGE:-ha-wazuh-agent:test}"
 

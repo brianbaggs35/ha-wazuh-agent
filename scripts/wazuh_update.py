@@ -2,16 +2,22 @@
 """Keep the app on the newest stable Wazuh agent.
 
     scripts/wazuh_update.py check              # print what is current and what is newest
-    scripts/wazuh_update.py apply              # update the Dockerfile, config.yaml and CHANGELOG
+    scripts/wazuh_update.py apply              # update every file that names the agent or app version
 
 The newest agent is read from Wazuh's official apt repository index (the same repository
 the Dockerfile installs from), so "newest" always means "installable".
 
-`apply` changes three things together, because they must never disagree:
+`apply` changes these together, because they must never disagree:
   * wazuh_agent/Dockerfile        ARG WAZUH_VERSION / WAZUH_PKG_REVISION
   * wazuh_agent/config.yaml       the app version (minor bump when Wazuh's minor version
                                   changes, patch bump otherwise)
-  * wazuh_agent/CHANGELOG.md      a new "unreleased" entry
+  * wazuh_agent/CHANGELOG.md      a new entry, dated today (UTC): the release workflow
+                                  refuses an entry that is not dated
+  * wazuh_agent/DOCS.md           the bundled agent version
+  * wazuh_agent/ui/web/           the app version in package.json and package-lock.json
+
+The end-to-end tests read the agent version from the Dockerfile, so no workflow or test
+file has to change (the workflow's own token could not push a change to a workflow).
 
 It refuses to proceed if the Wazuh package signing key is no longer the one pinned in the
 Dockerfile: that is a event for a human to look at, never to auto-accept.
@@ -23,6 +29,7 @@ Output: one JSON object on stdout, for the workflow to read.
 from __future__ import annotations
 
 import argparse
+import datetime
 import gzip
 import json
 import pathlib
@@ -38,6 +45,9 @@ INDEX_URL = "https://packages.wazuh.com/4.x/apt/dists/stable/main/binary-amd64/P
 KEY_URL = "https://packages.wazuh.com/key/GPG-KEY-WAZUH"
 
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)-(\d+)$")
+BUNDLED_AGENT_RE = re.compile(r"^(Bundled agent: \*\*Wazuh )[^*]+(\*\*)", re.MULTILINE)
+# The status page's own package, as package.json and package-lock.json name it, followed by its version.
+WEB_VERSION_RE = re.compile(r'("name": "wazuh-agent-status",\n\s*"version": ")[^"]*(")')
 
 
 class UpdateError(Exception):
@@ -128,14 +138,39 @@ def update_config(text: str, app_version: str) -> str:
     return updated
 
 
-def update_changelog(text: str, app_version: str, old_wazuh: tuple[int, int, int], new_wazuh: tuple[int, int, int]) -> str:
+def update_docs(text: str, version: tuple[int, int, int]) -> str:
+    updated, count = BUNDLED_AGENT_RE.subn(rf"\g<1>{fmt(version)}\g<2>", text)
+    if count != 1:
+        raise UpdateError('DOCS.md: the line "Bundled agent: **Wazuh ...**" was not found')
+    return updated
+
+
+def update_web_version(text: str, app_version: str, name: str, expected: int) -> str:
+    updated, count = WEB_VERSION_RE.subn(rf"\g<1>{app_version}\g<2>", text)
+    if count != expected:
+        raise UpdateError(f"{name}: expected the app version {expected} time(s), found {count}")
+    return updated
+
+
+def today() -> datetime.date:
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
+def update_changelog(
+    text: str,
+    app_version: str,
+    old_wazuh: tuple[int, int, int],
+    new_wazuh: tuple[int, int, int],
+    released: datetime.date,
+) -> str:
     entry = (
-        f"## [{app_version}] - unreleased\n"
+        f"## [{app_version}] - {released.isoformat()}\n"
         f"\n"
         f"Wazuh agent **{fmt(new_wazuh)}**.\n"
         f"\n"
-        f"### Changed\n"
+        f"### Updates\n"
         f"\n"
+        f"- Updated ha-wazuh-agent to version {app_version}\n"
         f"- Updated the Wazuh agent from {fmt(old_wazuh)} to {fmt(new_wazuh)}. Make sure your Wazuh manager\n"
         f"  is not older than the agent before updating the app (see \"Updating\" in the documentation).\n"
         f"\n"
@@ -200,13 +235,22 @@ def apply(index_text: str, verify_key: bool = True) -> dict:
     new = parse_version(state["latest"])
     app_version = bump_app_version(state["app_version"], old, new)
 
-    dockerfile_path.write_text(update_dockerfile(dockerfile, new, state["latest_revision"]), encoding="utf-8")
-    config_path = APP / "config.yaml"
-    config_path.write_text(update_config(config_path.read_text(encoding="utf-8"), app_version), encoding="utf-8")
-    changelog_path = APP / "CHANGELOG.md"
-    changelog_path.write_text(
-        update_changelog(changelog_path.read_text(encoding="utf-8"), app_version, old, new), encoding="utf-8"
-    )
+    # Every new text is worked out before anything is written, so a file that is not as expected
+    # leaves all of them untouched.
+    edits = {
+        dockerfile_path: update_dockerfile(dockerfile, new, state["latest_revision"]),
+    }
+    for name, edit in (
+        ("config.yaml", lambda text: update_config(text, app_version)),
+        ("CHANGELOG.md", lambda text: update_changelog(text, app_version, old, new, today())),
+        ("DOCS.md", lambda text: update_docs(text, new)),
+        ("ui/web/package.json", lambda text: update_web_version(text, app_version, "package.json", 1)),
+        ("ui/web/package-lock.json", lambda text: update_web_version(text, app_version, "package-lock.json", 2)),
+    ):
+        path = APP / name
+        edits[path] = edit(path.read_text(encoding="utf-8"))
+    for path, text in edits.items():
+        path.write_text(text, encoding="utf-8")
 
     state.update(changed=True, new_app_version=app_version, minor_change=old[:2] != new[:2])
     return state
@@ -214,7 +258,7 @@ def apply(index_text: str, verify_key: bool = True) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     # Deliberately no option that names a file or skips the key check: the only input is the
-    # repository index fetched over HTTPS, and the only files touched are the three in wazuh_agent/.
+    # repository index fetched over HTTPS, and the only files touched are fixed ones in wazuh_agent/.
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("check", "apply"))
     args = parser.parse_args(argv)

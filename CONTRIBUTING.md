@@ -54,7 +54,8 @@ IMAGE=ha-wazuh-agent:test tests/e2e/run.sh host       # the agent against a stan
 IMAGE=ha-wazuh-agent:test tests/e2e/run.sh host_apparmor  # the same under the app's AppArmor profile; needs sudo and an AppArmor kernel, skips itself otherwise
 ```
 
-`MANAGER_VERSION=4.14.11` runs the end-to-end tests against a different manager version.
+The end-to-end tests use a manager of the same version as the agent in the Dockerfile;
+`MANAGER_VERSION=<version>` runs them against a different one.
 `E2E_KEEP=1` leaves the containers behind for debugging.
 
 ## What the app assumes about Home Assistant
@@ -75,7 +76,7 @@ script, with the tag it came from.
 | --- | --- |
 | **Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests"** | The weekly *Wazuh version watch* opens its pull request with the default token. Without this it fails at that step. |
 | Secret `SONAR_TOKEN` | The SonarQube Cloud scan in CI (project `brianbaggs35_ha-wazuh-agent`, configured in `sonar-project.properties`). Pull requests from forks cannot read it, so the scan is skipped for them. In SonarQube Cloud, **Automatic Analysis must be off** for this project: it conflicts with the CI-based scan. |
-| Secret `WAZUH_UPDATE_TOKEN` (optional) | A fine-grained token with *contents* and *pull requests* write access. Pull requests opened with the default token do not start CI; with this token they do. |
+| Secret `WAZUH_UPDATE_TOKEN` (optional) | A fine-grained token with *contents* and *pull requests* write access. CI on a pull request opened with the default token waits for **Approve workflows to run**; with this token it starts by itself, but the token's owner is the author and cannot approve the pull request. |
 | **Branch protection on `master`**: require a pull request and the status check **CI passed** | `CI passed` is the single job that is green only when lint, tests and scans all are. |
 | **Code scanning** enabled | The Trivy results are uploaded as SARIF; the upload is skipped quietly if it is off. |
 | Package visibility of `ghcr.io/<owner>/wazuh_agent` set to **public** (after the first release) | Home Assistant pulls the image anonymously. |
@@ -129,7 +130,10 @@ multi-arch tags.
 
 ## Updating the Wazuh agent
 
-A weekly workflow opens a pull request when Wazuh publishes a newer stable agent. To check by hand:
+A weekly workflow opens a pull request when Wazuh publishes a newer stable agent. The pull request
+is complete: it bumps the agent and app versions, adds a dated changelog entry and updates the docs.
+Select **Approve workflows to run** on it to start CI. It only watches Wazuh 4.x: Wazuh 5 is in a
+separate apt repository. To check by hand:
 
 ```bash
 python3 -I scripts/wazuh_update.py check

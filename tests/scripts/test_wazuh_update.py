@@ -1,6 +1,7 @@
 """Tests for scripts/wazuh_update.py. No network: every outside call is replaced."""
 
 import contextlib
+import datetime
 import gzip
 import importlib.util
 import io
@@ -52,6 +53,14 @@ DOCKERFILE = (
 )
 CONFIG = 'name: x\nversion: "1.0.0"\nimage: y\n'
 CHANGELOG = "# Changelog\n\nintro\n\n## [1.0.0] - 2026-10-15\n\nold\n"
+DOCS = "# Docs\n\nBundled agent: **Wazuh 4.14.9** (see the changelog).\n"
+PACKAGE = '{\n  "name": "wazuh-agent-status",\n  "version": "1.0.0",\n  "private": true\n}\n'
+LOCK = (
+    '{\n  "name": "wazuh-agent-status",\n  "version": "1.0.0",\n  "packages": {\n'
+    '    "": {\n      "name": "wazuh-agent-status",\n      "version": "1.0.0"\n    },\n'
+    '    "node_modules/x": {\n      "version": "1.0.0"\n    }\n  }\n}\n'
+)
+TODAY = datetime.date(2026, 12, 27)
 
 
 class ParsingTests(unittest.TestCase):
@@ -137,15 +146,36 @@ class EditingTests(unittest.TestCase):
             wazuh_update.update_config("name: x\n", "1.0.1")
 
     def test_changelog_entry_goes_above_the_previous_one(self):
-        out = wazuh_update.update_changelog(CHANGELOG, "1.0.1", (4, 14, 9), (4, 14, 10))
-        self.assertLess(out.index("## [1.0.1] - unreleased"), out.index("## [1.0.0]"))
+        out = wazuh_update.update_changelog(CHANGELOG, "1.0.1", (4, 14, 9), (4, 14, 10), TODAY)
+        self.assertLess(out.index("## [1.0.1] - 2026-12-27"), out.index("## [1.0.0]"))
+        self.assertNotIn("unreleased", out.lower())
+        self.assertIn("Updated ha-wazuh-agent to version 1.0.1", out)
         self.assertIn("Wazuh agent **4.14.10**", out)
         self.assertIn("from 4.14.9 to 4.14.10", out)
         self.assertTrue(out.startswith("# Changelog\n\nintro\n\n"))
 
     def test_a_changelog_without_any_entry_is_an_error(self):
         with self.assertRaises(wazuh_update.UpdateError):
-            wazuh_update.update_changelog("# Changelog\n", "1.0.1", (4, 14, 9), (4, 14, 10))
+            wazuh_update.update_changelog("# Changelog\n", "1.0.1", (4, 14, 9), (4, 14, 10), TODAY)
+
+    def test_docs_update_changes_the_bundled_agent_only(self):
+        self.assertEqual(wazuh_update.update_docs(DOCS, (4, 14, 10)), DOCS.replace("4.14.9", "4.14.10"))
+
+    def test_docs_without_the_bundled_agent_line_is_an_error(self):
+        with self.assertRaises(wazuh_update.UpdateError):
+            wazuh_update.update_docs("# Docs\n", (4, 14, 10))
+
+    def test_web_version_update_leaves_the_dependencies_alone(self):
+        out = wazuh_update.update_web_version(LOCK, "1.0.1", "package-lock.json", 2)
+        self.assertEqual(out.count('"version": "1.0.1"'), 2)
+        self.assertEqual(out.count('"version": "1.0.0"'), 1)
+
+    def test_a_web_package_without_the_expected_version_is_an_error(self):
+        with self.assertRaisesRegex(wazuh_update.UpdateError, "package.json"):
+            wazuh_update.update_web_version("{}\n", "1.0.1", "package.json", 1)
+
+    def test_today_is_a_date(self):
+        self.assertIsInstance(wazuh_update.today(), datetime.date)
 
 
 class ScratchAppTestCase(unittest.TestCase):
@@ -154,6 +184,14 @@ class ScratchAppTestCase(unittest.TestCase):
     dockerfile = DOCKERFILE
     config = CONFIG
     changelog = CHANGELOG
+    edited = (
+        "Dockerfile",
+        "config.yaml",
+        "CHANGELOG.md",
+        "DOCS.md",
+        "ui/web/package.json",
+        "ui/web/package-lock.json",
+    )
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -162,6 +200,10 @@ class ScratchAppTestCase(unittest.TestCase):
         (self.app / "Dockerfile").write_text(self.dockerfile, encoding="utf-8")
         (self.app / "config.yaml").write_text(self.config, encoding="utf-8")
         (self.app / "CHANGELOG.md").write_text(self.changelog, encoding="utf-8")
+        (self.app / "DOCS.md").write_text(DOCS, encoding="utf-8")
+        (self.app / "ui" / "web").mkdir(parents=True)
+        (self.app / "ui/web/package.json").write_text(PACKAGE, encoding="utf-8")
+        (self.app / "ui/web/package-lock.json").write_text(LOCK, encoding="utf-8")
         patcher = mock.patch.object(wazuh_update, "APP", self.app)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -201,15 +243,26 @@ class CheckTests(ScratchAppTestCase):
 
 
 class ApplyTests(ScratchAppTestCase):
-    def test_updates_all_three_files_consistently(self):
-        result = wazuh_update.apply(INDEX, verify_key=False)
+    def test_updates_every_file_consistently(self):
+        with mock.patch.object(wazuh_update, "today", return_value=TODAY):
+            result = wazuh_update.apply(INDEX, verify_key=False)
         self.assertTrue(result["changed"])
         self.assertFalse(result["minor_change"])
         self.assertEqual(result["new_app_version"], "1.0.1")
         self.assertIn("ARG WAZUH_VERSION=4.14.10", self.read("Dockerfile"))
         self.assertIn("ARG WAZUH_PKG_REVISION=2", self.read("Dockerfile"))
         self.assertIn('version: "1.0.1"', self.read("config.yaml"))
-        self.assertIn("## [1.0.1] - unreleased", self.read("CHANGELOG.md"))
+        self.assertIn("## [1.0.1] - 2026-12-27", self.read("CHANGELOG.md"))
+        self.assertIn("**Wazuh 4.14.10**", self.read("DOCS.md"))
+        self.assertIn('"version": "1.0.1"', self.read("ui/web/package.json"))
+        self.assertEqual(self.read("ui/web/package-lock.json").count('"version": "1.0.1"'), 2)
+
+    def test_one_unexpected_file_leaves_every_file_untouched(self):
+        (self.app / "ui/web/package-lock.json").write_text("{}\n", encoding="utf-8")
+        before = {name: self.read(name) for name in self.edited}
+        with self.assertRaises(wazuh_update.UpdateError):
+            wazuh_update.apply(INDEX, verify_key=False)
+        self.assertEqual({name: self.read(name) for name in self.edited}, before)
 
     def test_a_new_minor_version_bumps_the_app_minor(self):
         result = wazuh_update.apply("Package: wazuh-agent\nVersion: 4.15.0-1\n", verify_key=False)
@@ -232,7 +285,7 @@ class ApplyTests(ScratchAppTestCase):
         fingerprint.assert_called_once_with(b"key")
 
     def test_refuses_when_the_signing_key_changed_and_edits_nothing(self):
-        before = {name: self.read(name) for name in ("Dockerfile", "config.yaml", "CHANGELOG.md")}
+        before = {name: self.read(name) for name in self.edited}
         with mock.patch.object(wazuh_update, "fetch", return_value=b"key"), mock.patch.object(
             wazuh_update, "key_fingerprint", return_value="B" * 40
         ):

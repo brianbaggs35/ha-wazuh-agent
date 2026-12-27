@@ -27,7 +27,7 @@ Bundled agent: **Wazuh 4.14.12** (see the changelog for the version in each rele
 | A Wazuh manager | Version 4.x, reachable from the Home Assistant device. |
 | Port **1514/tcp** open to the manager | Where the agent sends events (UDP if you choose UDP). |
 | Port **1515/tcp** open to the manager | Only needed to enroll the first time. |
-| A compatible manager version | Wazuh requires the manager to be the same version as the agent **or newer**. In testing, the 4.14.12 agent connected to a 4.14.11 manager without trouble. An agent from a newer *minor* line (for example 4.15) will not connect to a 4.14 manager: upgrade the manager first. |
+| A compatible manager version | Wazuh requires the manager to be the same version as the agent **or newer**. In testing, an agent one patch release newer than its manager connected without trouble. An agent from a newer *minor* line (for example 4.15) will not connect to a 4.14 manager: upgrade the manager first. |
 | **Protection mode off** for this app | On the app's **Info** tab. Home Assistant shares the device's process namespace with an app only while Protection mode is off, and the agent needs it to run on the device. (To monitor only the app's own container instead, see `monitor_host`.) |
 | A supported device | `aarch64` (Raspberry Pi 4/5, Home Assistant Green and Yellow) or `amd64`. |
 

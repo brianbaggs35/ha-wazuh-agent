@@ -11,6 +11,18 @@ as a normal app update.
 Before updating the app, check that your Wazuh manager is not older than the agent
 it will receive (see "Updating" in the documentation).
 
+## [1.1.4] - 2026-12-27
+
+Wazuh agent **4.14.12**.
+
+### Updates
+
+- Updated ha-wazuh-agent to version 1.1.4
+
+### Fixed
+
+- The project's weekly Wazuh update check now prepares a complete, releasable update when Wazuh publishes a new agent. No change to what the app does on your device.
+
 ## [1.1.3] - 2026-12-23
 
 Wazuh agent **4.14.12**.
