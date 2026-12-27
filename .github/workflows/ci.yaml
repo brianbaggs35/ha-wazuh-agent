@@ -180,6 +180,8 @@ jobs:
     name: Build image (amd64)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      managers: ${{ steps.args.outputs.managers }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -191,6 +193,16 @@ jobs:
         run: |
           echo "version=$(sed -n 's/^version: "\(.*\)"$/\1/p' wazuh_agent/config.yaml)" >> "${GITHUB_OUTPUT}"
           echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_OUTPUT}"
+          # The managers the end-to-end tests run against: the agent's own version and, when there is
+          # one, the previous patch release. The agent may be newer than its manager by a patch, which
+          # is the common state while a manager upgrade lags behind, but not by a minor version.
+          agent="$(sed -n 's/^ARG WAZUH_VERSION=\(.*\)$/\1/p' wazuh_agent/Dockerfile)"
+          patch="${agent##*.}"
+          managers="[\"${agent}\"]"
+          if (( patch > 0 )); then
+            managers="[\"${agent}\",\"${agent%.*}.$((patch - 1))\"]"
+          fi
+          echo "managers=${managers}" >> "${GITHUB_OUTPUT}"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
@@ -261,9 +273,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The current manager, and the previous patch release: the agent may be newer than its
-        # manager by a patch, which is the common state while a manager upgrade lags behind.
-        manager: ["4.14.12", "4.14.11"]
+        # Worked out from the Dockerfile by the build job, so an agent update needs no edit here.
+        manager: ${{ fromJSON(needs.build.outputs.managers) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -280,7 +291,9 @@ jobs:
         run: gunzip -c "${RUNNER_TEMP}/image.tar.gz" | docker load
 
       - name: End-to-end tests
-        run: MANAGER_VERSION="${{ matrix.manager }}" tests/e2e/run.sh
+        env:
+          MANAGER_VERSION: ${{ matrix.manager }}
+        run: tests/e2e/run.sh
 
   e2e-arm64:
     name: E2E arm64 (native)
