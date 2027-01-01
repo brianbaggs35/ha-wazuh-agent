@@ -18,6 +18,15 @@ Wazuh agent **4.14.12**.
 ### Updates
 
 - Updated ha-wazuh-agent to version 1.1.5
+- Updated vuetify to 4.4.3, vite to 8.4.6, vue-tsc to 3.4.5, eslint-plugin-vue to 10.14.0, eslint-config-prettier to 10.3.0 and typescript-eslint to 8.79.0 in the status page, and refreshed its lockfile (TypeScript stays on 6)
+- Updated the glob override to 15.0.20 and the minimatch override to 11.0.33 in the status page's build tooling
+- Updated the Home Assistant Debian base image digest in Dockerfile
+- Updated the Home Assistant app linter action to 3.0.0 and the create-pull-request action to 8.1.5 in the workflows
+- Updated hadolint to 2.20.0 and coverage.py to 7.18.1 in CI
+
+### Security
+
+- glob 15.0.20 closes two moderate advisories (GHSA-ph72-6qx5-m2gq and GHSA-w4g8-mp59-hhc3) in the status page's test tooling. That tooling is not part of the app image.
 
 ## [1.1.4] - 2026-12-27
 
